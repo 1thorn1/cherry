@@ -1,5 +1,5 @@
 import { Application, extend, useApplication, useTick } from '@pixi/react'
-import { Assets, Container, Graphics, Sprite, type Texture, type Ticker } from 'pixi.js'
+import { Assets, Container, Graphics, Rectangle, Sprite, type Texture, type Ticker } from 'pixi.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FarmPlot, Season } from '../types/farm'
 
@@ -199,6 +199,11 @@ function Smoke({ x, y, zIndex }: { x: number; y: number; zIndex: number }) {
   </pixiContainer>
 }
 
+// Pixi는 이미지의 투명 부분도 사각형 범위 안이면 "눌렸다"고 본다. 작물 그림은 위쪽 여백이
+// 커서, 그냥 두면 빈 땅을 눌러도 근처 작물이 튄다. 실제로 보이는 부분만 누를 수 있게 좁힌다.
+const CROP_HIT = new Rectangle(-TILE_W * 0.6, -72, TILE_W * 1.2, 72 + TILE_H * 0.6)
+const TREE_HIT = new Rectangle(-32, -80, 64, 88)
+
 // 작물 하나. 누르면 위아래로 눌렸다 튀어오른다 (useTick = 매 프레임 Update).
 function Crop({ plot, textures, season }: { plot: FarmPlot; textures: Record<TextureName, Texture>; season: Season }) {
   const gx = FIELD.x + plot.grid_x
@@ -224,7 +229,7 @@ function Crop({ plot, textures, season }: { plot: FarmPlot; textures: Record<Tex
   const tree = plot.crop_code === 'cherry_tree'
   return (
     <pixiContainer ref={node} x={x} y={y} zIndex={depth(gx, gy, 2)} eventMode="static" cursor="pointer"
-      onPointerTap={() => { bounce.current = 0 }}>
+      hitArea={tree ? TREE_HIT : CROP_HIT} onPointerTap={() => { bounce.current = 0 }}>
       {tree
         ? <CherryTree season={season} />
         : <pixiSprite texture={plot.crop_code === 'fixed_crop_basic' ? textures.corn_N : textures.cornYoungDouble_N} anchor={ANCHOR} />}
