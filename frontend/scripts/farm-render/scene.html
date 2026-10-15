@@ -98,7 +98,9 @@ function addTile(scene, kind) {
   }
 }
 
-async function loadModel(base, name) {
+// palette: 재질 이름 → 색(#hex). 다른 작가의 팩을 섞을 때 색감을 우리 쪽으로 맞추는 용도 —
+// 예) Kenney 자연 팩은 잎이 청록, 흙이 주황이라 이름별로 Quaternius 톤 초록·갈색으로 바꿔 굽는다.
+async function loadModel(base, name, palette = {}) {
   const materials = await new MTLLoader().setPath(base).loadAsync(`${name}.mtl`)
   materials.preload()
   const object = await new OBJLoader().setMaterials(materials).setPath(base).loadAsync(`${name}.obj`)
@@ -109,7 +111,9 @@ async function loadModel(base, name) {
     const list = Array.isArray(child.material) ? child.material : [child.material]
     // 블렌더가 내보낸 MTL의 Kd는 이미 선형(linear) 값인데 MTLLoader가 sRGB로 보고 한 번 더 선형으로
     // 바꿔서 색이 거의 검게 나온다. 그 변환을 한 번 되돌린다.
-    child.material = list.map((m) => new THREE.MeshLambertMaterial({ name: m.name, color: m.color.clone().convertLinearToSRGB(), flatShading: true }))
+    child.material = list.map((m) => new THREE.MeshLambertMaterial({
+      name: m.name, color: palette[m.name] ? new THREE.Color(palette[m.name]) : m.color.clone().convertLinearToSRGB(), flatShading: true,
+    }))
     if (child.material.length === 1) child.material = child.material[0]
   })
   return object
@@ -221,13 +225,13 @@ function clusters(tris) {
   return [...boxes.values()]
 }
 
-window.renderSprite = async ({ tile, model, base, ref, fit = 0.8, cols = 1, glow, shadowCatcher = true }) => {
+window.renderSprite = async ({ tile, model, base, ref, fit = 0.8, cols = 1, glow, palette, shadowCatcher = true }) => {
   const scene = makeScene(cols)
   const camera = makeCamera(cols)
   renderer.setSize(W * cols, H * cols)
   if (tile) addTile(scene, tile)
   if (model) {
-    const object = await loadModel(base, model)
+    const object = await loadModel(base, model, palette)
     if (glow) keepOnlyWindows(object, glow)
     const scale = await fitScale(base, ref ?? model, fit, 1.15 * cols)
     object.scale.setScalar(scale)
