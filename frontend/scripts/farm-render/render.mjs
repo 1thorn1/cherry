@@ -9,6 +9,7 @@
 //   LowPoly Farm Buildings/OBJ/    헛간
 //   Medieval Village/Buildings/OBJ/ 집
 //   Ultimate Platformer/Nature/OBJ/ 구름
+//   Kenney Nature Kit/Models/OBJ format/  꽃 (kenney.nl, CC0 — 색은 KENNEY_PALETTE로 바꿔 굽는다)
 // 원본 모델은 레포에 넣지 않는다(용량). 결과 PNG만 public/farm/q/에 커밋한다.
 // ONLY=barn,house 처럼 이름을 주면 그것만 다시 굽는다.
 import { chromium } from 'playwright'
@@ -28,6 +29,24 @@ const nature = '/src/Ultimate Nature/OBJ/'
 const farm = '/src/LowPoly Farm Buildings/OBJ/'
 const village = '/src/Medieval Village/Buildings/OBJ/'
 const platformer = '/src/Ultimate Platformer/Nature/OBJ/'
+const kenney = '/src/Kenney Nature Kit/Models/OBJ format/'
+
+// Kenney 자연 팩은 잎이 청록, 흙이 주황인 화풍이라 그대로 섞으면 튄다. 재질 이름별로 Quaternius 톤으로 바꾼다.
+const KENNEY_PALETTE = {
+  grass: '#5f7d45', leafsGreen: '#4b623e', leafsDark: '#3a4c30', leafsFall: '#a96f45', dirt: '#8a6248', dirtDark: '#6b4a38',
+  stone: '#8a8d96', stoneDark: '#6f727b', wood: '#7c564c', woodBark: '#62433e', woodBarkDark: '#533833', woodDark: '#5a3f38',
+  woodInner: '#b18c52', woodBirch: '#c0c3bc', water: '#6fa8c0', colorRed: '#c0353d', colorRedDark: '#8e2830',
+  colorYellow: '#d9b84e', colorTan: '#b18c52', colorPurple: '#9a78c2', colorWhite: '#e8e6dc', corn: '#b8a050',
+}
+
+// 들판 장식: 이름 → [모델(봄~가을), 모델(겨울, 없으면 겨울엔 숨김)]
+const DECOR = {
+  grass1: ['Grass_Short'], grass2: ['Grass_2'], plant1: ['Plant_1'], plant2: ['Plant_3'],
+  bush1: ['Bush_1', 'Bush_Snow_1'], bush2: ['Bush_2', 'Bush_Snow_2'],
+  rock1: ['Rock_Moss_2', 'Rock_Snow_2'], rock2: ['Rock_Moss_5', 'Rock_Snow_5'],
+  log: ['WoodLog_Moss', 'WoodLog_Snow'], stump: ['TreeStump_Moss', 'TreeStump_Snow'],
+}
+const FLOWERS = { red: 'flower_redA', yellow: 'flower_yellowA', purple: 'flower_purpleB' }
 
 // 주차마다 다른 작물을 심는다 (FarmCanvas의 WEEK_CROPS와 같은 목록). 당근·밀은 1~3단계가 너무 작아 뺐다.
 export const CROPS = ['BushBerries', 'Corn', 'Tomato', 'Beet', 'Pumpkin', 'Apple']
@@ -57,6 +76,11 @@ export const SPRITES = {
   // 하늘에 떠다니는 구름. 땅이 없으니 발밑 그림자는 굽지 않는다. 시간대 색은 앱에서 tint로 입히므로
   // 원래 누런 회색 대신 거의 흰색으로 굽는다 (tint는 곱하기라 흰색이어야 색이 그대로 나온다).
   ...Object.fromEntries([1, 2, 3].map((n) => [`cloud_${n}`, { model: `Cloud_${n}`, base: platformer, fit: 0.95, shadowCatcher: false, palette: { Cloud: '#f6f8fb' } }])),
+  ...Object.fromEntries(Object.entries(DECOR).flatMap(([name, [green, snow]]) => [
+    [`deco_${name}_green`, { model: green, base: nature, fit: 0.8 }],
+    ...(snow ? [[`deco_${name}_snow`, { model: snow, base: nature, ref: green, fit: 0.8 }]] : []),
+  ])),
+  ...Object.fromEntries(Object.entries(FLOWERS).map(([name, model]) => [`deco_flower_${name}`, { model, base: kenney, fit: 0.6, palette: KENNEY_PALETTE }])),
   house_glow: { model: 'House_2', base: village, cols: 2, fit: 1.5, glow: { panes: ['Windows'] } },
 }
 

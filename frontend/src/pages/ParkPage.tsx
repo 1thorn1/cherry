@@ -136,7 +136,7 @@ export default function ParkPage() {
         <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-4 sm:px-5">
           <div>
             <h2 className="font-display text-[20px] leading-7 text-[var(--ink)]">{Number(today.slice(5, 7))}월 들판</h2>
-            <p className="mt-0.5 text-[12px] text-[var(--ink-muted)]">한 칸이 하루예요. 할 일을 끝낸 만큼 그날 작물이 자라요.</p>
+            <p className="mt-0.5 break-keep text-[12px] text-[var(--ink-muted)]">한 칸이 하루예요. 할 일을 끝낸 만큼 그날 작물이 자라요.</p>
           </div>
           <p className="shrink-0 text-right text-[12px] text-[var(--ink-muted)]">
             <span className="font-display text-[20px] leading-7 text-[var(--sprout)]">{days.filter((day) => day.count > 0).length}</span>

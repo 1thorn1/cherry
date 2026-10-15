@@ -23,6 +23,9 @@ const TEXTURES = [
   ...WEEK_CROPS.flatMap((crop) => [1, 2, 3, 4].map((stage) => `${crop}_${stage}`)),
   ...TREE_KINDS.flatMap((kind) => (['green', 'autumn', 'snow'] as TreeSeason[]).map((season) => `tree_${kind}_${season}`)),
   'barn', 'barn_glow', 'house', 'house_glow', 'cloud_1', 'cloud_2', 'cloud_3',
+  ...['grass1', 'grass2', 'plant1', 'plant2'].map((name) => `deco_${name}_green`),
+  ...['bush1', 'bush2', 'rock1', 'rock2', 'log', 'stump'].flatMap((name) => [`deco_${name}_green`, `deco_${name}_snow`]),
+  'deco_flower_red', 'deco_flower_yellow', 'deco_flower_purple',
 ]
 type Textures = Record<string, Texture>
 
@@ -79,6 +82,58 @@ const TREES: { kind: typeof TREE_KINDS[number]; gx: number; gy: number }[] = [
   { kind: 'common1', gx: 0, gy: 5 }, { kind: 'pine1', gx: 0, gy: 7 },
 ]
 const TREE_TOP = 150 // 나무 꼭대기가 기준점에서 위로 몇 px인지 (카메라 범위 계산용)
+
+// 들판 장식 종류: 나올 확률(가중치), 크기, 겨울 버전 유무. 풀·꽃은 겨울엔 숨긴다.
+const DECOR_KINDS = [
+  { name: 'grass1', weight: 7, size: 0.5, snow: false, sway: true },
+  { name: 'grass2', weight: 5, size: 0.45, snow: false, sway: true },
+  { name: 'flower_red', weight: 3, size: 0.42, snow: false, sway: true, plain: true },
+  { name: 'flower_yellow', weight: 3, size: 0.42, snow: false, sway: true, plain: true },
+  { name: 'flower_purple', weight: 2, size: 0.42, snow: false, sway: true, plain: true },
+  { name: 'plant1', weight: 2, size: 0.5, snow: false, sway: true },
+  { name: 'plant2', weight: 2, size: 0.5, snow: false, sway: true },
+  { name: 'bush1', weight: 2, size: 0.62, snow: true, sway: false },
+  { name: 'bush2', weight: 2, size: 0.62, snow: true, sway: false },
+  { name: 'rock1', weight: 2, size: 0.5, snow: true, sway: false },
+  { name: 'rock2', weight: 1, size: 0.45, snow: true, sway: false },
+  { name: 'log', weight: 1, size: 0.6, snow: true, sway: false },
+  { name: 'stump', weight: 1, size: 0.55, snow: true, sway: false },
+]
+const DECOR_TOTAL = DECOR_KINDS.reduce((sum, kind) => sum + kind.weight, 0)
+
+// 들판에 장식을 흩뿌린다. 밭·건물·나무 자리는 피하고, 고정 난수라 새로고침해도 자리가 같다.
+// 건물·나무는 키가 커서, 바로 옆(같은 깊이 줄)에 놓인 장식이 지붕·나뭇잎 위에 그려질 수 있다.
+// 그래서 칸 자리뿐 아니라 화면에서 그 그림이 덮는 영역(기준점 위쪽 사각형)에도 놓지 않는다.
+function scatterDecor(ground: { w: number; h: number }, weeks: number) {
+  const random = seededRandom(23)
+  const covers = (at: { x: number; y: number }, halfWidth: number, height: number, p: { x: number; y: number }) =>
+    Math.abs(p.x - at.x) < halfWidth && p.y < at.y + TILE_H * 1.2 && p.y > at.y - height
+  const blocked = (gx: number, gy: number) => {
+    const p = toScreen(gx, gy)
+    return (gx > FIELD_X - 0.9 && gx < FIELD_X + 6.9 && gy > FIELD_Y - 0.9 && gy < FIELD_Y + weeks - 0.1) ||
+      BUILDINGS.some((b) => covers(toScreen(b.gx + 0.5, b.gy + 0.5), TILE_W * 1.7, 150, p)) ||
+      TREES.some((t) => covers(toScreen(t.gx, t.gy), TILE_W * 0.75, TREE_TOP, p))
+  }
+  const items = []
+  for (let i = 0; i < 600 && items.length < 150; i++) {
+    const gx = -6 + random() * (ground.w + 12)
+    const gy = -3 + random() * (ground.h + 9)
+    let pick = random() * DECOR_TOTAL
+    const kind = DECOR_KINDS.find((k) => (pick -= k.weight) < 0) ?? DECOR_KINDS[0]
+    const flip = random() < 0.5
+    if (gx + gy < -2 || blocked(gx, gy)) continue
+    items.push({ gx, gy, kind, flip, size: kind.size * (0.85 + random() * 0.3) })
+  }
+  return items
+}
+
+// 잔디 면에 옅은 얼룩(밝은 풀·짙은 풀)을 깔아 단색이 밋밋하지 않게 한다. 아이소 비율(2:1) 타원.
+const MEADOW_PATCHES = (() => {
+  const random = seededRandom(5)
+  return Array.from({ length: 36 }, () => ({
+    gx: -10 + random() * 30, gy: -4 + random() * 24, r: (1.2 + random() * 2.4) * TILE_W, light: random() < 0.5,
+  }))
+})()
 const FIELD_X = 1
 const FIELD_Y = 3
 
@@ -199,8 +254,17 @@ function FarmWorld({ textures, days, today, season, selected, onSelect, sky }:
   const world = { x: -offsetX / scale, y: (horizon - offsetY) / scale, w: size.w / scale, h: (size.h - horizon) / scale }
   const drawMeadow = useCallback((g: Graphics) => {
     g.clear()
-    if (world.w > 0 && world.h > 0) g.rect(world.x, world.y, world.w, world.h + 2).fill(GRASS_TOP)
+    if (!(world.w > 0 && world.h > 0)) return
+    g.rect(world.x, world.y, world.w, world.h + 2).fill(GRASS_TOP)
+    for (const patch of MEADOW_PATCHES) {
+      const { x, y } = toScreen(patch.gx, patch.gy)
+      if (y < world.y) continue
+      // 겹친 타원 세 겹으로 가장자리를 부드럽게
+      for (const k of [1, 0.75, 0.5]) g.ellipse(x, y, patch.r * k, (patch.r * k) / 2).fill({ color: patch.light ? 0xa2cc68 : 0x76a443, alpha: 0.1 })
+    }
   }, [world.x, world.y, world.w, world.h])
+  const decor = useMemo(() => scatterDecor({ w: ground.w, h: ground.h }, weeks), [ground.w, ground.h, weeks])
+  const winter = season === 'WINTER'
   const fieldTiles = cells.map((cell) => <Tile key={cell.date} gx={cell.gx} gy={cell.gy} texture={textures[cell.future ? 'tile_soil' : 'tile_tilled']} />)
 
   // 같은 카메라(위치·배율)·같은 조명을 쓰는 두 층: 땅(하늘보다 뒤) / 농장 물건(하늘보다 앞)
@@ -221,6 +285,15 @@ function FarmWorld({ textures, days, today, season, selected, onSelect, sky }:
       <Horizon w={size.w} y={horizon} scale={scale} sky={sky} textures={textures} treeSeason={treeSeason} />
       <pixiContainer {...camera}>
         <pixiContainer sortableChildren tint={sky.light}>
+          {decor.map((d, i) => {
+            if (winter && !d.kind.snow) return null
+            const name = d.kind.plain ? `deco_${d.kind.name}` : `deco_${d.kind.name}_${winter ? 'snow' : 'green'}`
+            const sprite = <pixiSprite texture={textures[name]} anchor={ANCHOR} scale={{ x: d.flip ? -d.size : d.size, y: d.size }} />
+            const at = { ...toScreen(d.gx, d.gy), zIndex: depth(d.gx, d.gy, 1) }
+            return d.kind.sway
+              ? <Sway key={i} {...at} seed={i}>{sprite}</Sway>
+              : <pixiContainer key={i} {...at}>{sprite}</pixiContainer>
+          })}
           {buildings.map((b) => <pixiSprite key={b.name} texture={textures[b.name]} anchor={ANCHOR} x={b.x} y={b.y} zIndex={b.zIndex} />)}
           {TREES.map((t) => <Sway key={`${t.gx},${t.gy}`} {...toScreen(t.gx, t.gy)} zIndex={depth(t.gx, t.gy, 2)} seed={t.gx * 3 + t.gy}>
             <pixiSprite texture={textures[`tree_${t.kind}_${treeSeason}`]} anchor={ANCHOR} />
@@ -242,13 +315,17 @@ function Horizon({ w, y, scale, sky, textures, treeSeason }:
   const step = TILE_W * scale * 0.42
   const trees = useMemo(() => {
     const random = seededRandom(11)
-    const count = Math.ceil(w / Math.max(step, 1)) + 2
-    return Array.from({ length: count }, (_, i) => ({
-      x: (i - 0.5) * step + random() * step * 0.5,
-      y: random() * 4 * scale,
-      kind: TREE_KINDS[Math.floor(random() * TREE_KINDS.length)],
-      size: 0.32 + random() * 0.14,
-    }))
+    const row = (far: boolean) => {
+      const gap = step * (far ? 0.7 : 1)
+      return Array.from({ length: Math.ceil(w / Math.max(gap, 1)) + 2 }, (_, i) => ({
+        x: (i - 0.5) * gap + random() * gap * 0.8,
+        y: (far ? -3 : 2) * scale + random() * 4 * scale,
+        kind: TREE_KINDS[Math.floor(random() * TREE_KINDS.length)],
+        size: far ? 0.2 + random() * 0.1 : 0.3 + random() * 0.24,
+        flip: random() < 0.5,
+      })).filter(() => far || random() < 0.75) // 앞줄은 듬성듬성
+    }
+    return { far: row(true), near: row(false) }
   }, [w, step, scale])
 
   const drawHaze = useCallback((g: Graphics) => {
@@ -264,10 +341,12 @@ function Horizon({ w, y, scale, sky, textures, treeSeason }:
 
   return (
     <pixiContainer>
-      <pixiContainer tint={mixColor(sky.light, 0x9db3c9, 0.4)} alpha={0.95}>
-        {trees.map((t, i) => <pixiSprite key={i} texture={textures[`tree_${t.kind}_${treeSeason}`]} anchor={ANCHOR}
-          x={t.x} y={y + t.y + 6 * scale} scale={t.size * scale} />)}
-      </pixiContainer>
+      {([['far', 0.6], ['near', 0.35]] as const).map(([rowName, haze]) => (
+        <pixiContainer key={rowName} tint={mixColor(sky.light, 0x9db3c9, haze)} alpha={0.95}>
+          {trees[rowName].map((t, i) => <pixiSprite key={i} texture={textures[`tree_${t.kind}_${treeSeason}`]} anchor={ANCHOR}
+            x={t.x} y={y + t.y + 6 * scale} scale={{ x: (t.flip ? -1 : 1) * t.size * scale, y: t.size * scale }} />)}
+        </pixiContainer>
+      ))}
       <pixiGraphics draw={drawHaze} />
     </pixiContainer>
   )
@@ -334,7 +413,7 @@ function SkyBackdrop({ sky, w, horizon: h, textures }: { sky: Sky; w: number; ho
   // 해·달은 왼쪽 지평선에서 떠서 포물선을 그리며 오른쪽 지평선으로 진다.
   const radius = Math.max(9, Math.min(w * 0.03, h * 0.12))
   const orbit = (t: number) => ({ x: w * (0.06 + t * 0.88), y: h - Math.sin(t * Math.PI) * (h - radius * 2) })
-  const cloudScale = Math.max(0.45, Math.min(w / 900, h / 220))
+  const cloudScale = Math.max(0.25, Math.min(w / 900, h / 220))
   const moon = orbit(sky.moon.t)
 
   useTick(useCallback((ticker: Ticker) => {
