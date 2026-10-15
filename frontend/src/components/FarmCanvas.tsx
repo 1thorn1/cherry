@@ -27,6 +27,7 @@ const TEXTURES = [
   ...['grass1', 'grass2', 'plant1', 'plant2'].map((name) => `deco_${name}_green`),
   ...['bush1', 'bush2', 'rock1', 'rock2', 'log', 'stump'].flatMap((name) => [`deco_${name}_green`, `deco_${name}_snow`]),
   'deco_flower_red', 'deco_flower_yellow', 'deco_flower_purple',
+  ...['hay', 'package_1', 'package_2', 'barrel', 'crate', 'cart', 'bench_1', 'bags'].map((name) => `prop_${name}`),
 ]
 type Textures = Record<string, Texture>
 
@@ -98,17 +99,19 @@ const DECOR_TOTAL = DECOR_KINDS.reduce((sum, kind) => sum + kind.weight, 0)
 // 들판에 장식을 흩뿌린다. 밭·건물·나무 자리는 피하고, 고정 난수라 새로고침해도 자리가 같다.
 // 건물·나무는 키가 커서, 바로 옆(같은 깊이 줄)에 놓인 장식이 지붕·나뭇잎 위에 그려질 수 있다.
 // 그래서 칸 자리뿐 아니라 화면에서 그 그림이 덮는 영역(기준점 위쪽 사각형)에도 놓지 않는다.
+function hiddenBehindTall(gx: number, gy: number) {
+  const p = toScreen(gx, gy)
+  const covers = (at: { x: number; y: number }, halfWidth: number, height: number) =>
+    Math.abs(p.x - at.x) < halfWidth && p.y < at.y + TILE_H * 1.2 && p.y > at.y - height
+  return BUILDINGS.some((b) => covers(toScreen(b.gx + 0.5, b.gy + 0.5), TILE_W * 1.7, 150)) ||
+    TREES.some((t) => covers(toScreen(t.gx, t.gy), TILE_W * 0.75, TREE_TOP))
+}
+
 function scatterDecor(ground: { w: number; h: number }) {
   const random = seededRandom(23)
-  const covers = (at: { x: number; y: number }, halfWidth: number, height: number, p: { x: number; y: number }) =>
-    Math.abs(p.x - at.x) < halfWidth && p.y < at.y + TILE_H * 1.2 && p.y > at.y - height
-  const blocked = (gx: number, gy: number) => {
-    const p = toScreen(gx, gy)
-    // 농장 구역(밭·건물·앞마당) 안은 깔끔하게 비워 둔다 — 장식은 바깥 들판에만
-    return (gx > -0.6 && gx < ground.w - 0.4 && gy > -0.6 && gy < ground.h + 0.4) ||
-      BUILDINGS.some((b) => covers(toScreen(b.gx + 0.5, b.gy + 0.5), TILE_W * 1.7, 150, p)) ||
-      TREES.some((t) => covers(toScreen(t.gx, t.gy), TILE_W * 0.75, TREE_TOP, p))
-  }
+  // 농장 구역(밭·건물·앞마당) 안은 깔끔하게 비워 둔다 — 장식은 바깥 들판에만
+  const blocked = (gx: number, gy: number) =>
+    (gx > -0.6 && gx < ground.w - 0.4 && gy > -0.6 && gy < ground.h + 0.4) || hiddenBehindTall(gx, gy)
   const items = []
   for (let i = 0; i < 600 && items.length < 40; i++) {
     const gx = -6 + random() * (ground.w + 12)
@@ -120,6 +123,40 @@ function scatterDecor(ground: { w: number; h: number }) {
     items.push({ gx, gy, kind, flip, size: kind.size * (0.85 + random() * 0.3) })
   }
   return items
+}
+
+// 앞마당 소품 묶음. 한 칸에 한 묶음, 칸 안에서 조금씩 비껴 놓아 자연스럽게. 앞 묶음부터 건물에 가까운 칸에 놓인다.
+// [그림, 칸 안 위치(gx, gy 오프셋), 크기]
+type PropPiece = [name: string, dx: number, dy: number, size: number]
+const YARD_SETS: PropPiece[][] = [
+  [['package_2', -0.15, -0.1, 0.66], ['package_1', 0.22, 0.18, 0.55]], // 건초 더미
+  [['barrel', -0.2, 0, 0.4], ['barrel', 0.06, -0.22, 0.4], ['crate', 0.22, 0.2, 0.4]],
+  [['cart', 0, 0, 0.75]],
+  [['hay', -0.1, 0, 0.55], ['bags', 0.25, 0.18, 0.46]],
+  [['bench_1', 0, 0, 0.62]],
+  [['crate', -0.14, 0.05, 0.42], ['crate', 0.14, -0.14, 0.34], ['bags', 0.18, 0.22, 0.42]],
+]
+
+// 농장 안 빈 칸(밭·건물·나무가 아닌 잔디 칸)을 건물 앞에서 가까운 순으로 골라 소품 묶음을 놓는다.
+// 달마다 1일의 요일이 달라 밭 모양이 바뀌므로 매번 계산한다.
+function placeYard(ground: { w: number; h: number }, fieldSpots: Set<string>) {
+  const taken = (gx: number, gy: number) =>
+    fieldSpots.has(`${gx},${gy}`) ||
+    BUILDINGS.some((b) => gx >= b.gx && gx <= b.gx + 1 && gy >= b.gy && gy <= b.gy + 1) ||
+    TREES.some((t) => t.gx === gx && t.gy === gy)
+  // 건물 정면(문이 있는 쪽, gy가 커지는 방향)과 옆면 바로 앞
+  const fronts = BUILDINGS.flatMap((b) => [{ gx: b.gx + 0.5, gy: b.gy + 2.2 }, { gx: b.gx + 2.2, gy: b.gy + 0.5 }])
+  const free = []
+  for (let gy = 0; gy < ground.h; gy++) {
+    for (let gx = 0; gx < ground.w; gx++) {
+      if (taken(gx, gy) || hiddenBehindTall(gx, gy)) continue // 건물·나무 뒤에 가려지는 칸은 빼고
+      const distance = Math.min(...fronts.map((p) => Math.hypot(p.gx - gx, p.gy - gy)))
+      if (distance < 3) free.push({ gx, gy, distance })
+    }
+  }
+  free.sort((a, b) => a.distance - b.distance)
+  return free.slice(0, YARD_SETS.length).flatMap((spot, i) =>
+    YARD_SETS[i].map(([name, dx, dy, size], j) => ({ key: `${i}-${j}`, name, gx: spot.gx + dx, gy: spot.gy + dy, size })))
 }
 
 // 잔디 면에 옅은 얼룩(밝은 풀·짙은 풀)을 깔아 단색이 밋밋하지 않게 한다. 아이소 비율(2:1) 타원.
@@ -246,6 +283,7 @@ function FarmWorld({ textures, days, today, season, selected, onSelect, sky }:
     }
   }, [world.x, world.y, world.w, world.h])
   const decor = useMemo(() => scatterDecor({ w: ground.w, h: ground.h }), [ground.w, ground.h])
+  const yard = useMemo(() => placeYard({ w: ground.w, h: ground.h }, new Set(cells.map((c) => `${c.gx},${c.gy}`))), [ground.w, ground.h, cells])
   const winter = season === 'WINTER'
   const fieldTiles = cells.map((cell) => <Tile key={cell.date} gx={cell.gx} gy={cell.gy} texture={textures[cell.future ? 'tile_soil' : 'tile_tilled']} />)
 
@@ -276,6 +314,8 @@ function FarmWorld({ textures, days, today, season, selected, onSelect, sky }:
               ? <Sway key={i} {...at} seed={i}>{sprite}</Sway>
               : <pixiContainer key={i} {...at}>{sprite}</pixiContainer>
           })}
+          {yard.map((p) => <pixiSprite key={p.key} texture={textures[`prop_${p.name}`]} anchor={ANCHOR}
+            {...toScreen(p.gx, p.gy)} scale={p.size} zIndex={depth(p.gx, p.gy, 1)} />)}
           {buildings.map((b) => <pixiSprite key={b.name} texture={textures[b.name]} anchor={ANCHOR} x={b.x} y={b.y} zIndex={b.zIndex} />)}
           {TREES.map((t) => <Sway key={`${t.gx},${t.gy}`} {...toScreen(t.gx, t.gy)} zIndex={depth(t.gx, t.gy, 2)} seed={t.gx * 3 + t.gy}>
             <pixiSprite texture={textures[`tree_${t.kind}_${treeSeason}`]} anchor={ANCHOR} />

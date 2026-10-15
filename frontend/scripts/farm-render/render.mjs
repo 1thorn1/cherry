@@ -8,6 +8,7 @@
 //   Ultimate Nature/OBJ/           나무 (초록·가을·눈 버전)
 //   LowPoly Farm Buildings/OBJ/    헛간
 //   Medieval Village/Buildings/OBJ/ 집
+//   Medieval Village/Props/OBJ/    앞마당 소품 (건초·통·상자·수레·벤치·자루)
 //   Ultimate Platformer/Nature/OBJ/ 구름
 //   Kenney Nature Kit/Models/OBJ format/  꽃 (kenney.nl, CC0 — 색은 KENNEY_PALETTE로 바꿔 굽는다)
 // 원본 모델은 레포에 넣지 않는다(용량). 결과 PNG만 public/farm/q/에 커밋한다.
@@ -28,6 +29,8 @@ const crops = '/src/Ultimate Crops/OBJ/'
 const nature = '/src/Ultimate Nature/OBJ/'
 const farm = '/src/LowPoly Farm Buildings/OBJ/'
 const village = '/src/Medieval Village/Buildings/OBJ/'
+const villageProps = '/src/Medieval Village/Props/OBJ/'
+const PROPS = ['Hay', 'Package_1', 'Package_2', 'Barrel', 'Crate', 'Cart', 'Bench_1', 'Bags']
 const platformer = '/src/Ultimate Platformer/Nature/OBJ/'
 const kenney = '/src/Kenney Nature Kit/Models/OBJ format/'
 
@@ -81,6 +84,7 @@ export const SPRITES = {
     ...(snow ? [[`deco_${name}_snow`, { model: snow, base: nature, ref: green, fit: 0.8 }]] : []),
   ])),
   ...Object.fromEntries(Object.entries(FLOWERS).map(([name, model]) => [`deco_flower_${name}`, { model, base: kenney, fit: 0.6, palette: KENNEY_PALETTE }])),
+  ...Object.fromEntries(PROPS.map((model) => [`prop_${model.toLowerCase()}`, { model, base: villageProps, fit: 0.8 }])),
   house_glow: { model: 'House_2', base: village, cols: 2, fit: 1.5, glow: { panes: ['Windows'] } },
 }
 
