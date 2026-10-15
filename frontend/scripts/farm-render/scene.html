@@ -1,0 +1,149 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- render.mjs가 헤드리스 크로미움으로 여는 렌더 전용 씬. 앱에는 포함되지 않는다. -->
+<script type="importmap">
+{ "imports": { "three": "/three/build/three.module.js", "three/addons/": "/three/examples/jsm/" } }
+</script>
+</head>
+<body style="margin:0;background:transparent">
+<script type="module">
+import * as THREE from 'three'
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js'
+import { MTLLoader } from 'three/addons/loaders/MTLLoader.js'
+
+// 스프라이트 규격 — FarmCanvas의 TILE_W/TILE_H/ANCHOR와 짝을 이룬다.
+// 1×1 바닥 칸의 대각선(√2)이 W 픽셀이 되게 잡으면 30° 내려다볼 때 마름모가 정확히 2:1이다.
+const W = 256
+const H = 384
+const ANCHOR_Y = 300 // 칸 윗면 중심이 찍히는 픽셀 y
+const PX_PER_UNIT = W / Math.SQRT2
+
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true })
+renderer.setPixelRatio(1)
+renderer.setSize(W, H)
+renderer.outputColorSpace = THREE.SRGBColorSpace
+renderer.shadowMap.enabled = true
+renderer.shadowMap.type = THREE.PCFSoftShadowMap
+document.body.appendChild(renderer.domElement)
+
+// 유니티로 치면 Projection: Orthographic 카메라. 45° 돌리고 30° 내려다본다.
+const camera = new THREE.OrthographicCamera(
+  -W / 2 / PX_PER_UNIT, W / 2 / PX_PER_UNIT, ANCHOR_Y / PX_PER_UNIT, -(H - ANCHOR_Y) / PX_PER_UNIT, 0.1, 100)
+const pitch = THREE.MathUtils.degToRad(30)
+const yaw = THREE.MathUtils.degToRad(45)
+camera.position.set(Math.sin(yaw) * Math.cos(pitch) * 20, Math.sin(pitch) * 20, Math.cos(yaw) * Math.cos(pitch) * 20)
+camera.lookAt(0, 0, 0)
+
+// 조명은 모든 스프라이트에 똑같이 — 한 번 잡고 고정 (farm-spec 12절).
+function makeScene() {
+  const scene = new THREE.Scene()
+  scene.add(new THREE.HemisphereLight(0xfff4dc, 0x8a7a68, 2.2))
+  scene.add(new THREE.AmbientLight(0xffffff, 0.9)) // 해 반대편 면도 너무 어두워지지 않게
+  const sun = new THREE.DirectionalLight(0xfff0d6, 2.4)
+  sun.position.set(-3, 8, 5)
+  sun.castShadow = true
+  sun.shadow.mapSize.set(1024, 1024)
+  Object.assign(sun.shadow.camera, { left: -2, right: 2, top: 2, bottom: -2, near: 0.1, far: 30 })
+  sun.shadow.radius = 4
+  scene.add(sun)
+  return scene
+}
+
+const TILE_COLORS = {
+  grass: { top: 0x8fbf5a, side: 0x6b4a32 },
+  soil: { top: 0xb98a5e, side: 0x7a5236 },
+  tilled: { top: 0x7a4e32, side: 0x5e3b25 },
+}
+
+// 바닥 칸. 팩에 땅 타일이 없어서 같은 조명·같은 로우폴리 톤으로 직접 만든다.
+function addTile(scene, kind) {
+  const color = TILE_COLORS[kind]
+  const thickness = 0.09
+  const box = new THREE.Mesh(new THREE.BoxGeometry(1, thickness, 1), [
+    new THREE.MeshLambertMaterial({ color: color.side }), new THREE.MeshLambertMaterial({ color: color.side }),
+    new THREE.MeshLambertMaterial({ color: color.top }), new THREE.MeshLambertMaterial({ color: color.side }),
+    new THREE.MeshLambertMaterial({ color: color.side }), new THREE.MeshLambertMaterial({ color: color.side }),
+  ])
+  box.position.y = -thickness / 2
+  box.receiveShadow = true
+  scene.add(box)
+  if (kind === 'tilled') {
+    // 밭고랑 — 낮은 두둑 세 줄
+    for (const z of [-0.3, 0, 0.3]) {
+      const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.035, 0.14), new THREE.MeshLambertMaterial({ color: 0x8c5c3c }))
+      ridge.position.set(0, 0.0175, z)
+      ridge.receiveShadow = true
+      ridge.castShadow = true
+      scene.add(ridge)
+    }
+  }
+  if (kind === 'grass') {
+    // 잔디 결이 보이게 작은 덤불 몇 개
+    for (const [x, z] of [[-0.28, 0.22], [0.25, -0.3], [0.1, 0.32], [-0.33, -0.18]]) {
+      const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.08, 4), new THREE.MeshLambertMaterial({ color: 0x7aad48 }))
+      tuft.position.set(x, 0.04, z)
+      scene.add(tuft)
+    }
+  }
+}
+
+async function loadModel(base, name) {
+  const materials = await new MTLLoader().setPath(base).loadAsync(`${name}.mtl`)
+  materials.preload()
+  const object = await new OBJLoader().setMaterials(materials).setPath(base).loadAsync(`${name}.obj`)
+  object.traverse((child) => {
+    if (!child.isMesh) return
+    child.castShadow = true
+    child.receiveShadow = true
+    const list = Array.isArray(child.material) ? child.material : [child.material]
+    // 블렌더가 내보낸 MTL의 Kd는 이미 선형(linear) 값인데 MTLLoader가 sRGB로 보고 한 번 더 선형으로
+    // 바꿔서 색이 거의 검게 나온다. 그 변환을 한 번 되돌린다.
+    child.material = list.map((m) => new THREE.MeshLambertMaterial({ color: m.color.clone().convertLinearToSRGB(), flatShading: true }))
+    if (child.material.length === 1) child.material = child.material[0]
+  })
+  return object
+}
+
+// 같은 작물의 1~4단계는 같은 배율이어야 자라는 게 보인다 — 다 자란 모델(ref)로 배율을 정한다.
+const fitCache = new Map()
+async function fitScale(base, ref, fit, maxHeight = 1.15) {
+  const key = `${base}${ref}:${fit}`
+  if (!fitCache.has(key)) {
+    const box = new THREE.Box3().setFromObject(await loadModel(base, ref))
+    const size = box.getSize(new THREE.Vector3())
+    // 가로 폭과 높이 둘 다 상한 — 가늘고 긴 모델(밀)이 화면을 뚫지 않게
+    fitCache.set(key, Math.min(fit / Math.max(size.x, size.z), maxHeight / size.y))
+  }
+  return fitCache.get(key)
+}
+
+window.renderSprite = async ({ tile, model, base, ref, fit = 0.8, shadowCatcher = true }) => {
+  const scene = makeScene()
+  if (tile) addTile(scene, tile)
+  if (model) {
+    const object = await loadModel(base, model)
+    const scale = await fitScale(base, ref ?? model, fit)
+    object.scale.setScalar(scale)
+    const box = new THREE.Box3().setFromObject(object)
+    const center = box.getCenter(new THREE.Vector3())
+    object.position.x -= center.x
+    object.position.z -= center.z
+    object.position.y -= box.min.y
+    scene.add(object)
+    if (!tile && shadowCatcher) {
+      // 땅 없이 그림자만 받는 투명 판 — 어느 칸 위에 올려도 발밑 그림자가 생긴다
+      const catcher = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.22 }))
+      catcher.rotation.x = -Math.PI / 2
+      catcher.receiveShadow = true
+      scene.add(catcher)
+    }
+  }
+  renderer.render(scene, camera)
+  return renderer.domElement.toDataURL('image/png')
+}
+window.ready = true
+</script>
+</body>
+</html>
