@@ -1,7 +1,7 @@
 import { Application, extend, useApplication, useTick } from '@pixi/react'
-import { Assets, Container, Graphics, Rectangle, Sprite, type Texture, type Ticker } from 'pixi.js'
+import { Assets, Container, Graphics, Polygon, Sprite, type Texture, type Ticker } from 'pixi.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { FarmPlot, Season } from '../types/farm'
+import type { Season } from '../types/farm'
 
 // @pixi/react는 쓸 클래스만 등록해서 번들을 작게 유지한다 (<pixiSprite> 등으로 쓰게 된다).
 extend({ Container, Graphics, Sprite })
@@ -14,17 +14,26 @@ const TILE_H = 32 // 마름모 세로 절반 (2:1 아이소메트릭)
 const ANCHOR = { x: 0.5, y: 438 / 512 }
 const WALL_HEIGHT = 78 // 벽 한 층 높이. 지붕을 이만큼 올려서 얹는다
 const TEXTURES = [
-  'dirt_N', 'dirtFarmland_N', 'cornYoungDouble_N', 'corn_N', 'hayBales_N', 'hayBalesStacked_N', 'sacksCrate_N',
+  'dirt_N', 'dirtFarmland_N', 'cornYoung_N', 'cornYoungDouble_N', 'corn_N', 'cornDouble_N',
+  'hayBales_N', 'hayBalesStacked_N', 'sacksCrate_N',
   'fenceLow_N', 'fenceLow_W', 'fenceLow_E', 'fenceLow_S', 'planks_N',
   'woodWall_E', 'woodWall_S', 'woodWall_W', 'woodWallDoorClosed_N', 'woodWallWindow_W',
   'roofSingle_N', 'roofSingleWall_N', 'chimneyBase_N',
 ] as const
 type TextureName = typeof TEXTURES[number]
 
-// 백엔드 밭 좌표(4×5)를 월드 격자의 어디에 둘지. 둘레 울타리 자리를 위해 한 칸씩 띄운다.
-const FIELD = { x: 1, y: 1, w: 4, h: 5 }
-const BARN = { x: 6, y: 0 } // 1×2 (gy 방향으로 길다)
-const GROUND = { w: 8, h: 7 }
+// 깃허브 잔디처럼 그날 완료한 개수만큼 작물이 자란다. 고정 기준이라 같은 노력이면
+// 어느 달이든 같은 모습이다 (0 = 갈아만 둔 밭).
+const CROP_STAGES: { min: number; texture: TextureName | null; label: string }[] = [
+  { min: 0, texture: null, label: '0개' },
+  { min: 1, texture: 'cornYoung_N', label: '1개' },
+  { min: 2, texture: 'cornYoungDouble_N', label: '2~3개' },
+  { min: 4, texture: 'corn_N', label: '4~5개' },
+  { min: 6, texture: 'cornDouble_N', label: '6개 이상' },
+]
+function stageOf(count: number) {
+  return CROP_STAGES.findLastIndex((stage) => count >= stage.min)
+}
 
 // 격자 → 화면 좌표. gx가 늘면 오른쪽 아래, gy가 늘면 왼쪽 아래로 간다.
 function toScreen(gx: number, gy: number) {
@@ -36,6 +45,9 @@ function depth(gx: number, gy: number, layer = 0) {
   return (gx + gy) * 10 + layer
 }
 
+// 갈아둔 밭(지나간 날)은 바깥 흙보다 진하게 — 31칸이 한눈에 칸으로 읽히게 한다.
+const TILLED_TINT = 0xb08560
+
 const SEASON_TINT: Record<Season, number> = {
   SPRING: 0xffffff,
   SUMMER: 0xfff6dc,
@@ -43,13 +55,44 @@ const SEASON_TINT: Record<Season, number> = {
   WINTER: 0xe4ebf2,
 }
 
-interface Props {
-  plots: FarmPlot[]
-  season?: Season
-  producing?: boolean
+export interface FarmDay {
+  date: string // yyyy-MM-dd
+  count: number
 }
 
-export default function FarmCanvas({ plots, season = 'SPRING', producing = false }: Props) {
+// 달력처럼 월~일 7열 × 주. 1일이 수요일이면 셋째 칸부터 시작한다.
+interface DayCell extends FarmDay {
+  gx: number
+  gy: number
+  future: boolean
+}
+
+function layoutMonth(days: FarmDay[], today: string) {
+  if (!days.length) return { cells: [] as DayCell[], weeks: 4 }
+  const first = new Date(`${days[0].date}T00:00:00`)
+  const offset = (first.getDay() + 6) % 7 // 월=0 … 일=6
+  const cells = days.map((day, i) => ({
+    ...day,
+    gx: FIELD_X + (offset + i) % 7,
+    gy: FIELD_Y + Math.floor((offset + i) / 7),
+    future: day.date > today,
+  }))
+  return { cells, weeks: Math.ceil((offset + days.length) / 7) }
+}
+
+const FIELD_X = 1 // 둘레 울타리 자리를 위해 한 칸씩 띄운다
+const FIELD_Y = 1
+
+interface Props {
+  days: FarmDay[]
+  today: string
+  season?: Season
+  producing?: boolean
+  selected?: string | null
+  onSelect?: (date: string) => void
+}
+
+export default function FarmCanvas({ days, today, season = 'SPRING', producing = false, selected = null, onSelect }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const [textures, setTextures] = useState<Record<TextureName, Texture> | null>(null)
 
@@ -61,19 +104,22 @@ export default function FarmCanvas({ plots, season = 'SPRING', producing = false
     return () => { alive = false }
   }, [])
 
+  const grown = days.filter((day) => day.count > 0).length
   return (
     <div ref={wrapRef} className="relative aspect-[16/10] w-full overflow-hidden [&>canvas]:absolute [&>canvas]:inset-0" role="img"
-      aria-label={`나의 농장. 작물 ${plots.length}개가 자라고 있어요.`}>
+      aria-label={`이번 달 농장. ${days.length}일 중 ${grown}일에 작물이 자랐어요.`}>
       {textures && (
         <Application resizeTo={wrapRef} backgroundAlpha={0} antialias autoDensity resolution={window.devicePixelRatio || 1}>
-          <FarmWorld textures={textures} plots={plots} season={season} producing={producing} />
+          <FarmWorld textures={textures} days={days} today={today} season={season} producing={producing}
+            selected={selected} onSelect={onSelect} />
         </Application>
       )}
     </div>
   )
 }
 
-function FarmWorld({ textures, plots, season, producing }: Required<Props> & { textures: Record<TextureName, Texture> }) {
+function FarmWorld({ textures, days, today, season, producing, selected, onSelect }:
+  Required<Omit<Props, 'onSelect'>> & Pick<Props, 'onSelect'> & { textures: Record<TextureName, Texture> }) {
   // 첫 렌더 때는 Pixi 초기화(렌더러 생성)가 아직 안 끝나서 app.screen을 읽으면 터진다.
   const { app, isInitialised } = useApplication()
   const [size, setSize] = useState({ w: 0, h: 0 })
@@ -87,64 +133,64 @@ function FarmWorld({ textures, plots, season, producing }: Required<Props> & { t
     return () => { app.renderer.off('resize', onResize) }
   }, [app, isInitialised])
 
+  const { cells, weeks } = useMemo(() => layoutMonth(days, today), [days, today])
+  const field = { x: FIELD_X, y: FIELD_Y, w: 7, h: weeks }
+  const barn = { x: field.x + field.w + 1, y: 0 } // 1×2, 밭 오른쪽 뒤
+  const ground = { w: barn.x + 2, h: field.y + field.h + 1 }
+
   // 바닥 마름모가 화면에 꽉 차게 배율·위치를 잡는다 — 카메라 역할. getLocalBounds()는 이미지 위쪽의
   // 투명 여백까지 범위로 쳐서 위가 텅 빈다. 가장 높은 헛간 용마루도 바닥 맨 위 꼭짓점보다 아래라
   // 바닥 외곽만 맞추면 된다 (울타리 기둥 몫으로 위쪽만 조금 띄움).
-  const bounds = useMemo(() => {
-    const minX = toScreen(0, GROUND.h - 1).x - TILE_W
-    const maxX = toScreen(GROUND.w - 1, 0).x + TILE_W
-    const minY = toScreen(0, 0).y - TILE_H - 16
-    const maxY = toScreen(GROUND.w - 1, GROUND.h - 1).y + TILE_H + 8 // +8: 흙 두께
-    return { x: minX, y: minY, w: maxX - minX, h: maxY - minY }
-  }, [])
+  const bounds = {
+    x: toScreen(0, ground.h - 1).x - TILE_W,
+    y: toScreen(0, 0).y - TILE_H - 16,
+    w: toScreen(ground.w - 1, 0).x - toScreen(0, ground.h - 1).x + TILE_W * 2,
+    h: toScreen(ground.w - 1, ground.h - 1).y - toScreen(0, 0).y + TILE_H * 2 + 24, // +8: 흙 두께
+  }
   const PAD = 4
   const scale = Math.max(0, Math.min((size.w - PAD * 2) / bounds.w, (size.h - PAD * 2) / bounds.h))
   const offsetX = (size.w - bounds.w * scale) / 2 - bounds.x * scale
   const offsetY = (size.h - bounds.h * scale) / 2 - bounds.y * scale
 
-  const ground = useMemo(() => {
-    const tiles: { key: string; gx: number; gy: number; name: TextureName }[] = []
-    for (let gy = 0; gy < GROUND.h; gy++) {
-      for (let gx = 0; gx < GROUND.w; gx++) {
-        const inBarn = gx === BARN.x && gy >= BARN.y && gy < BARN.y + 2
-        tiles.push({ key: `${gx},${gy}`, gx, gy, name: inBarn ? 'planks_N' : 'dirt_N' })
-      }
+  const groundTiles = []
+  for (let gy = 0; gy < ground.h; gy++) {
+    for (let gx = 0; gx < ground.w; gx++) {
+      const inBarn = gx === barn.x && gy >= barn.y && gy < barn.y + 2
+      groundTiles.push(<Tile key={`g${gx},${gy}`} gx={gx} gy={gy} texture={textures[inBarn ? 'planks_N' : 'dirt_N']} />)
     }
-    return tiles
-  }, [])
+  }
 
-  const fences = useMemo(() => {
-    const list: { key: string; gx: number; gy: number; name: TextureName }[] = []
-    for (let i = 0; i < FIELD.w; i++) {
-      list.push({ key: `fs${i}`, gx: FIELD.x + i, gy: FIELD.y, name: 'fenceLow_S' })
-      // 앞쪽 울타리 가운데는 비워서 드나드는 길처럼 보이게 한다
-      if (i !== 1) list.push({ key: `fn${i}`, gx: FIELD.x + i, gy: FIELD.y + FIELD.h - 1, name: 'fenceLow_N' })
-    }
-    for (let j = 0; j < FIELD.h; j++) {
-      list.push({ key: `fe${j}`, gx: FIELD.x, gy: FIELD.y + j, name: 'fenceLow_E' })
-      list.push({ key: `fw${j}`, gx: FIELD.x + FIELD.w - 1, gy: FIELD.y + j, name: 'fenceLow_W' })
-    }
-    return list
-  }, [])
+  // 앞쪽 모서리(N·W) 울타리는 같은 칸의 작물보다 앞, 뒤쪽(E·S)은 뒤에 그려야 한다.
+  const fences = []
+  for (let i = 0; i < field.w; i++) {
+    fences.push(<Tile key={`fs${i}`} gx={field.x + i} gy={field.y} layer={1} texture={textures.fenceLow_S} />)
+    // 앞쪽 울타리 가운데는 비워서 드나드는 길처럼 보이게 한다
+    if (i !== 3) fences.push(<Tile key={`fn${i}`} gx={field.x + i} gy={field.y + field.h - 1} layer={4} texture={textures.fenceLow_N} />)
+  }
+  for (let j = 0; j < field.h; j++) {
+    fences.push(<Tile key={`fe${j}`} gx={field.x} gy={field.y + j} layer={1} texture={textures.fenceLow_E} />)
+    fences.push(<Tile key={`fw${j}`} gx={field.x + field.w - 1} gy={field.y + j} layer={4} texture={textures.fenceLow_W} />)
+  }
 
   return (
     <pixiContainer x={offsetX} y={offsetY} scale={scale}>
+      {/* 바닥과 밭은 레이어(컨테이너)를 나눈다. 한 컨테이너에 같이 두면 데이터가 늦게 와서
+          바닥 타일이 나중에 추가될 때 밭 위로 덮인다 — 형제 순서에 기대지 않는다. */}
       <pixiContainer tint={SEASON_TINT[season]}>
-        {ground.map((tile) => <Tile key={tile.key} gx={tile.gx} gy={tile.gy} texture={textures[tile.name]} />)}
-        {Array.from({ length: FIELD.w * FIELD.h }, (_, i) => {
-          const gx = i % FIELD.w
-          const gy = Math.floor(i / FIELD.w)
-          const planted = plots.some((plot) => plot.grid_x === gx && plot.grid_y === gy)
-          return planted ? <Tile key={`farmland${i}`} gx={FIELD.x + gx} gy={FIELD.y + gy} texture={textures.dirtFarmland_N} /> : null
-        })}
+        <pixiContainer>{groundTiles}</pixiContainer>
+        <pixiContainer>
+          {cells.map((cell) => <pixiSprite key={`f${cell.date}`} texture={textures.dirtFarmland_N} anchor={ANCHOR}
+            x={toScreen(cell.gx, cell.gy).x} y={toScreen(cell.gx, cell.gy).y} alpha={cell.future ? 0.6 : 1} tint={cell.future ? 0xffffff : TILLED_TINT} />)}
+        </pixiContainer>
       </pixiContainer>
       <pixiContainer sortableChildren>
-        {fences.map((fence) => <Tile key={fence.key} gx={fence.gx} gy={fence.gy} layer={1} texture={textures[fence.name]} />)}
-        {plots.map((plot) => <Crop key={plot.id} plot={plot} textures={textures} season={season} />)}
-        <Barn textures={textures} producing={producing} />
-        <Tile gx={6} gy={3} layer={2} texture={textures.hayBalesStacked_N} />
-        <Tile gx={7} gy={4} layer={2} texture={textures.hayBales_N} />
-        <Tile gx={5} gy={1} layer={2} texture={textures.sacksCrate_N} />
+        {fences}
+        {cells.map((cell) => <DayPlot key={cell.date} cell={cell} textures={textures}
+          isToday={cell.date === today} isSelected={cell.date === selected} onSelect={onSelect} />)}
+        <Barn x={barn.x} y={barn.y} textures={textures} producing={producing} />
+        <Tile gx={barn.x} gy={3} layer={2} texture={textures.hayBalesStacked_N} />
+        <Tile gx={barn.x + 1} gy={4} layer={2} texture={textures.hayBales_N} />
+        <Tile gx={barn.x - 1} gy={0} layer={2} texture={textures.sacksCrate_N} />
       </pixiContainer>
     </pixiContainer>
   )
@@ -157,8 +203,7 @@ function Tile({ gx, gy, texture, layer = 0, lift = 0 }: { gx: number; gy: number
 
 // 1×2칸 헛간. 지붕 용마루가 gy 방향(왼쪽 아래↔오른쪽 위)으로 지나가고, 앞쪽 박공은
 // 삼각 벽으로 막힌 조각(roofSingleWall_N)을 쓴다. 벽은 네 면 다 세워야 안이 비쳐 보이지 않는다.
-function Barn({ textures, producing }: { textures: Record<TextureName, Texture>; producing: boolean }) {
-  const { x: bx, y: by } = BARN
+function Barn({ x: bx, y: by, textures, producing }: { x: number; y: number; textures: Record<TextureName, Texture>; producing: boolean }) {
   const front = { gx: bx, gy: by + 1 }
   const back = { gx: bx, gy: by }
   const roofDepth = depth(front.gx, front.gy, 8)
@@ -200,57 +245,49 @@ function Smoke({ x, y, zIndex }: { x: number; y: number; zIndex: number }) {
 }
 
 // Pixi는 이미지의 투명 부분도 사각형 범위 안이면 "눌렸다"고 본다. 작물 그림은 위쪽 여백이
-// 커서, 그냥 두면 빈 땅을 눌러도 근처 작물이 튄다. 실제로 보이는 부분만 누를 수 있게 좁힌다.
-const CROP_HIT = new Rectangle(-TILE_W * 0.6, -72, TILE_W * 1.2, 72 + TILE_H * 0.6)
-const TREE_HIT = new Rectangle(-32, -80, 64, 88)
+// 커서, 그냥 두면 빈 땅을 눌러도 옆 칸이 반응한다. 칸 마름모 + 작물 높이만큼만 누를 수 있게 한다.
+const DAY_HIT = new Polygon([-TILE_W, 0, -TILE_W * 0.5, -72, TILE_W * 0.5, -72, TILE_W, 0, 0, TILE_H])
+const DIAMOND = [0, -TILE_H, TILE_W, 0, 0, TILE_H, -TILE_W, 0]
 
-// 작물 하나. 누르면 위아래로 눌렸다 튀어오른다 (useTick = 매 프레임 Update).
-function Crop({ plot, textures, season }: { plot: FarmPlot; textures: Record<TextureName, Texture>; season: Season }) {
-  const gx = FIELD.x + plot.grid_x
-  const gy = FIELD.y + plot.grid_y
-  const { x, y } = toScreen(gx, gy)
-  const node = useRef<Container | null>(null)
+// 하루 한 칸. 누르면 위아래로 눌렸다 튀어오른다 (useTick = 매 프레임 Update).
+function DayPlot({ cell, textures, isToday, isSelected, onSelect }:
+  { cell: DayCell; textures: Record<TextureName, Texture>; isToday: boolean; isSelected: boolean; onSelect?: (date: string) => void }) {
+  const { x, y } = toScreen(cell.gx, cell.gy)
+  const crop = useRef<Container | null>(null)
+  const outline = useRef<Graphics | null>(null)
   const bounce = useRef(1) // 0→1로 진행, 1이면 정지
-  const sway = useRef(plot.id * 1.7) // 작물마다 흔들리는 박자를 다르게
+  const time = useRef(cell.gx * 0.9 + cell.gy * 1.7) // 칸마다 흔들리는 박자를 다르게
 
   useTick(useCallback((ticker: Ticker) => {
-    const crop = node.current
-    if (!crop) return
-    sway.current += ticker.deltaMS / 1000
-    crop.skew.x = Math.sin(sway.current * 1.3) * 0.03 // 바람에 살랑
-    if (bounce.current < 1) {
-      bounce.current = Math.min(1, bounce.current + ticker.deltaMS / 450)
-      const t = bounce.current
-      const squash = Math.sin(t * Math.PI * 3) * (1 - t) * 0.25
-      crop.scale.set(1 + squash * 0.6, 1 - squash)
+    time.current += ticker.deltaMS / 1000
+    const node = crop.current
+    if (node) {
+      node.skew.x = Math.sin(time.current * 1.3) * 0.03 // 바람에 살랑
+      if (bounce.current < 1) {
+        bounce.current = Math.min(1, bounce.current + ticker.deltaMS / 450)
+        const t = bounce.current
+        const squash = Math.sin(t * Math.PI * 3) * (1 - t) * 0.25
+        node.scale.set(1 + squash * 0.6, 1 - squash)
+      }
     }
-  }, []))
+    // 오늘 칸 테두리는 천천히 숨 쉬듯 밝아졌다 어두워진다
+    if (outline.current && isToday && !isSelected) outline.current.alpha = 0.55 + Math.sin(time.current * 2.4) * 0.35
+  }, [isToday, isSelected]))
 
-  const tree = plot.crop_code === 'cherry_tree'
+  const drawOutline = useCallback((g: Graphics) => {
+    g.clear()
+    if (!isToday && !isSelected) return
+    g.poly(DIAMOND).stroke({ width: isSelected ? 4 : 3, color: isSelected ? 0xffffff : 0xffe7a3, alpha: 1 })
+  }, [isToday, isSelected])
+
+  const stage = CROP_STAGES[stageOf(cell.count)]
   return (
-    <pixiContainer ref={node} x={x} y={y} zIndex={depth(gx, gy, 2)} eventMode="static" cursor="pointer"
-      hitArea={tree ? TREE_HIT : CROP_HIT} onPointerTap={() => { bounce.current = 0 }}>
-      {tree
-        ? <CherryTree season={season} />
-        : <pixiSprite texture={plot.crop_code === 'fixed_crop_basic' ? textures.corn_N : textures.cornYoungDouble_N} anchor={ANCHOR} />}
+    <pixiContainer x={x} y={y} zIndex={depth(cell.gx, cell.gy, 2)} eventMode="static" cursor="pointer"
+      hitArea={DAY_HIT} onPointerTap={() => { bounce.current = 0; onSelect?.(cell.date) }}>
+      <pixiGraphics ref={outline} draw={drawOutline} />
+      <pixiContainer ref={crop}>
+        {stage.texture && !cell.future && <pixiSprite texture={textures[stage.texture]} anchor={ANCHOR} />}
+      </pixiContainer>
     </pixiContainer>
   )
-}
-
-// Kenney 농장 팩에는 나무가 없다. 최종 아트(트리포+블렌더) 전까지 도형으로 그린다.
-function CherryTree({ season }: { season: Season }) {
-  const leaf = season === 'FALL' ? 0xd99a3c : season === 'WINTER' ? 0xe9eef2 : 0x6f9a4a
-  const leafLight = season === 'FALL' ? 0xe8b55a : season === 'WINTER' ? 0xffffff : 0x8db65c
-  const draw = useCallback((g: Graphics) => {
-    g.clear()
-    g.ellipse(0, 0, 22, 9).fill({ color: 0x3b2a1a, alpha: 0.18 })
-    g.roundRect(-4, -34, 8, 34, 3).fill({ color: 0x7a5233 })
-    g.circle(-13, -40, 17).fill({ color: leaf })
-    g.circle(13, -42, 18).fill({ color: leaf })
-    g.circle(0, -58, 19).fill({ color: leafLight })
-    if (season !== 'WINTER') {
-      for (const [cx, cy] of [[-14, -34], [9, -44], [1, -60], [16, -32]]) g.circle(cx, cy, 3.5).fill({ color: 0xc8323c })
-    }
-  }, [leaf, leafLight, season])
-  return <pixiGraphics draw={draw} />
 }

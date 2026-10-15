@@ -1,64 +1,27 @@
 import { Suspense, lazy, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { DndContext, useDraggable, useDroppable, type DragEndEvent } from '@dnd-kit/core'
-import { IconArrowsMove, IconBox, IconPlant2, IconSparkles, IconTree } from '@tabler/icons-react'
+import { format } from 'date-fns'
+import { IconBox, IconPlant2 } from '@tabler/icons-react'
 import type { Park } from '../types/park'
-import type { Farm, FarmPlot } from '../types/farm'
+import type { Farm } from '../types/farm'
+import type { DailyCount } from '../types/calendar'
 import { getPark } from '../api/park'
+import { getMonth } from '../api/calendar'
 import { setBalance } from '../lib/balance'
-import { getFarm, startProduction, movePlot } from '../api/farm'
+import { getFarm, startProduction } from '../api/farm'
 import { Card, EmptyState, ErrorBanner, PageHeader } from '../components/ui'
 import { CoinIcon } from '../components/Coin'
 // PixiJS(약 100KB gzip)는 농장 탭을 열 때만 받는다.
 const FarmCanvas = lazy(() => import('../components/FarmCanvas'))
 
-// 서버의 FarmService.GRID_WIDTH/HEIGHT와 맞춘 값. 스펙 9절 "꾸미기"용 배치 그리드.
-const GRID_WIDTH = 4
-const GRID_HEIGHT = 5
-
-function cellId(x: number, y: number) {
-  return `farm-cell-${x}-${y}`
-}
-
-function PlotTile({ plot }: { plot: FarmPlot }) {
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: plot.id })
-  return (
-    <div
-      ref={setNodeRef}
-      {...listeners}
-      {...attributes}
-      style={{
-        background: 'var(--soil)',
-        boxShadow: 'inset 0 -3px 0 var(--soil-deep)',
-        transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
-        opacity: isDragging ? 0.6 : 1,
-        zIndex: isDragging ? 10 : undefined,
-      }}
-      className="flex h-full w-full cursor-grab flex-col items-center justify-center rounded-[18%] transition-transform duration-200 active:cursor-grabbing"
-    >
-      <span className="animate-sway inline-flex">
-        {plot.crop_code === 'cherry_tree' ? (
-          <IconTree size={28} stroke={1.5} color="var(--farm-barn)" />
-        ) : (
-          <IconPlant2 size={28} stroke={1.5} color="var(--sprout)" />
-        )}
-      </span>
-      <span className="mt-1 text-[10px] text-neutral-400">#{plot.id}</span>
-    </div>
-  )
-}
-
-function PlotCell({ x, y, plot }: { x: number; y: number; plot: FarmPlot | undefined }) {
-  const { setNodeRef, isOver } = useDroppable({ id: cellId(x, y) })
-  return (
-    <div
-      ref={setNodeRef}
-      className={`aspect-square [clip-path:polygon(50%_0,100%_50%,50%_100%,0_50%)] ${isOver ? 'ring-2 ring-[var(--wood)]' : ''} ${!plot ? 'border border-dashed border-[var(--line-strong)] bg-[var(--surface-sunken)]' : ''}`}
-    >
-      {plot && <PlotTile plot={plot} />}
-    </div>
-  )
-}
+// FarmCanvas의 CROP_STAGES와 같은 순서. 범례는 HTML이라 PixiJS 청크를 끌어오지 않게 따로 둔다.
+const LEGEND = [
+  { image: 'dirtFarmland_N', label: '0개' },
+  { image: 'cornYoung_N', label: '1개' },
+  { image: 'cornYoungDouble_N', label: '2~3개' },
+  { image: 'corn_N', label: '4~5개' },
+  { image: 'cornDouble_N', label: '6개 이상' },
+]
 
 const itemLabels: Record<string, string> = {
   cherry: '체리',
@@ -90,7 +53,10 @@ export default function ParkPage() {
   const [farm, setFarm] = useState<Farm | null>(null)
   const [error, setError] = useState('')
   const [makingRecipe, setMakingRecipe] = useState<string | null>(null)
-  const [fieldView, setFieldView] = useState<'farm' | 'arrange'>('farm')
+  const [days, setDays] = useState<DailyCount[]>([])
+  const [selectedDate, setSelectedDate] = useState<string | null>(null)
+  const today = format(new Date(), 'yyyy-MM-dd')
+  const selectedDay = days.find((day) => day.date === selectedDate)
 
   async function loadPark() {
     try {
@@ -110,21 +76,16 @@ export default function ParkPage() {
     }
   }
 
-  useEffect(() => { loadPark(); loadFarm() }, [])
-
-  async function handleDragEnd(event: DragEndEvent) {
-    const { active, over } = event
-    if (!over) return
-    const match = String(over.id).match(/^farm-cell-(\d+)-(\d+)$/)
-    if (!match) return
-    const [, xStr, yStr] = match
+  // 들판 한 칸 = 이번 달 하루. 캘린더 월간 요약의 "그날 완료한 개수"를 그대로 쓴다.
+  async function loadMonth() {
     try {
-      await movePlot(Number(active.id), Number(xStr), Number(yStr))
-      await loadFarm()
+      setDays((await getMonth(format(new Date(), 'yyyy-MM'))).daily_counts)
     } catch (e) {
-      setError(e instanceof Error ? e.message : '옮기지 못했습니다')
+      setError(e instanceof Error ? e.message : '불러오지 못했습니다')
     }
   }
+
+  useEffect(() => { loadPark(); loadFarm(); loadMonth() }, [])
 
   async function handleStartProduction(recipeCode: string) {
     if (makingRecipe) return
@@ -149,7 +110,7 @@ export default function ParkPage() {
 
   return (
     <div className="mx-auto max-w-5xl px-5 py-6 lg:px-8 lg:py-10">
-      <PageHeader crumb="농장 가꾸기" title="나의 농장" subtitle={`프로젝트가 자라는 곳 · 지금은 ${seasonLabels[farm.season]}`} />
+      <PageHeader crumb="농장 가꾸기" title="나의 농장" subtitle={`하루하루가 자라는 곳 · 지금은 ${seasonLabels[farm.season]}`} />
 
       <div className="mb-6 grid grid-cols-3 gap-3 sm:gap-4">
         {[
@@ -174,33 +135,32 @@ export default function ParkPage() {
       <Card className="mb-8 overflow-hidden">
         <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-4 sm:px-5">
           <div>
-            <h2 className="font-display text-[20px] leading-7 text-[var(--ink)]">들판</h2>
-            <p className="mt-0.5 text-[12px] text-[var(--ink-muted)]">{fieldView === 'farm' ? '계절에 따라 달라지는 나의 농장' : '작물을 끌어 자리를 바꿀 수 있어요.'}</p>
+            <h2 className="font-display text-[20px] leading-7 text-[var(--ink)]">{Number(today.slice(5, 7))}월 들판</h2>
+            <p className="mt-0.5 text-[12px] text-[var(--ink-muted)]">한 칸이 하루예요. 할 일을 끝낸 만큼 그날 작물이 자라요.</p>
           </div>
-          <div className="inline-flex rounded-xl bg-[var(--surface-sunken)] p-1 text-[12px]">
-            <button onClick={() => setFieldView('farm')} className={`rounded-lg px-2.5 py-1.5 font-medium ${fieldView === 'farm' ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-card)]' : 'text-[var(--ink-muted)]'}`}>농장</button>
-            <button onClick={() => setFieldView('arrange')} className={`rounded-lg px-2.5 py-1.5 font-medium ${fieldView === 'arrange' ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--shadow-card)]' : 'text-[var(--ink-muted)]'}`}>배치</button>
-          </div>
+          <p className="shrink-0 text-right text-[12px] text-[var(--ink-muted)]">
+            <span className="font-display text-[20px] leading-7 text-[var(--sprout)]">{days.filter((day) => day.count > 0).length}</span>
+            <span> / {days.length}일</span>
+          </p>
         </div>
         <div className="overflow-hidden p-4 sm:p-5" style={{ background: 'var(--hay)' }}>
-        {farm.plots.length === 0 && (
-          <EmptyState icon={<IconPlant2 size={28} stroke={1.5} />} title="아직 심은 게 없어요" hint="프로젝트를 완료하면 농장이 자라요." />
-        )}
-
-        {fieldView === 'farm' ? (
-          <div className="mx-auto max-w-3xl"><Suspense fallback={<div className="aspect-[16/10] w-full" />}><FarmCanvas plots={farm.plots} season={farm.season} producing={farm.pending_productions.length > 0} /></Suspense><p className="mt-1 flex items-center gap-1.5 text-[12px] text-[var(--ink-muted)]"><IconSparkles size={14} /> 프로젝트를 끝낼수록 작물이 자라요.</p></div>
-        ) : (
-          <>
-            <DndContext onDragEnd={handleDragEnd}>
-              <div className="mx-auto grid max-w-lg grid-cols-4 gap-2 py-4">
-                {Array.from({ length: GRID_HEIGHT }, (_, y) => Array.from({ length: GRID_WIDTH }, (_, x) => (
-                  <PlotCell key={cellId(x, y)} x={x} y={y} plot={farm.plots.find((p) => p.grid_x === x && p.grid_y === y)} />
-                )))}
+          <div className="mx-auto max-w-3xl">
+            <Suspense fallback={<div className="aspect-[16/10] w-full" />}>
+              <FarmCanvas days={days} today={today} season={farm.season} producing={farm.pending_productions.length > 0}
+                selected={selectedDate} onSelect={setSelectedDate} />
+            </Suspense>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--ink-muted)]">
+              <p aria-live="polite">{selectedDay
+                ? <><span className="font-medium text-[var(--ink)]">{Number(selectedDay.date.slice(5, 7))}월 {Number(selectedDay.date.slice(8, 10))}일</span> · {selectedDay.date > today ? '아직 오지 않은 날' : `${selectedDay.count}개 완료`}</>
+                : '칸을 누르면 그날 기록을 볼 수 있어요.'}</p>
+              <div className="flex items-center gap-1" aria-label="범례: 적음에서 많음까지">
+                <span>적음</span>
+                {LEGEND.map((step) => <span key={step.image} role="img" aria-label={step.label} title={step.label} className="inline-block h-8 w-8 bg-no-repeat"
+                  style={{ backgroundImage: `url(/farm/kenney/${step.image}.png)`, backgroundSize: '40px 80px', backgroundPosition: 'center bottom -4px' }} />)}
+                <span>많음</span>
               </div>
-            </DndContext>
-            <p className="mt-3 flex items-center gap-1.5 text-[12px] text-[var(--ink-muted)]"><IconArrowsMove size={14} /> 밭을 끌어서 자리를 바꿀 수 있어요</p>
-          </>
-        )}
+            </div>
+          </div>
         </div>
       </Card>
 
