@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { DndContext, useDraggable, useDroppable, type DragEndEvent } from '@dnd-kit/core'
 import { IconArrowsMove, IconBox, IconPlant2, IconSparkles, IconTree } from '@tabler/icons-react'
@@ -9,7 +9,8 @@ import { setBalance } from '../lib/balance'
 import { getFarm, startProduction, movePlot } from '../api/farm'
 import { Card, EmptyState, ErrorBanner, PageHeader } from '../components/ui'
 import { CoinIcon } from '../components/Coin'
-import FarmScene from '../components/FarmScene'
+// PixiJS(약 100KB gzip)는 농장 탭을 열 때만 받는다.
+const FarmCanvas = lazy(() => import('../components/FarmCanvas'))
 
 // 서버의 FarmService.GRID_WIDTH/HEIGHT와 맞춘 값. 스펙 9절 "꾸미기"용 배치 그리드.
 const GRID_WIDTH = 4
@@ -187,7 +188,7 @@ export default function ParkPage() {
         )}
 
         {fieldView === 'farm' ? (
-          <div className="mx-auto max-w-3xl"><FarmScene plots={farm.plots} season={farm.season} producing={farm.pending_productions.length > 0} /><p className="mt-1 flex items-center gap-1.5 text-[12px] text-[var(--ink-muted)]"><IconSparkles size={14} /> 프로젝트를 끝낼수록 작물이 자라요.</p></div>
+          <div className="mx-auto max-w-3xl"><Suspense fallback={<div className="aspect-[16/10] w-full" />}><FarmCanvas plots={farm.plots} season={farm.season} producing={farm.pending_productions.length > 0} /></Suspense><p className="mt-1 flex items-center gap-1.5 text-[12px] text-[var(--ink-muted)]"><IconSparkles size={14} /> 프로젝트를 끝낼수록 작물이 자라요.</p></div>
         ) : (
           <>
             <DndContext onDragEnd={handleDragEnd}>
