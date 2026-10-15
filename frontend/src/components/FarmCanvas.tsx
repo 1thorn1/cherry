@@ -1,6 +1,7 @@
 import { Application, extend, useApplication, useTick } from '@pixi/react'
 import { Assets, BlurFilter, Container, FillGradient, Graphics, Polygon, Sprite, type Texture, type Ticker } from 'pixi.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { layoutMonth, type DayCell, type FarmDay } from '../lib/farmLayout'
 import { currentHour, mixColor, skyAt, type Sky } from '../lib/farmSky'
 import type { Season } from '../types/farm'
 
@@ -57,17 +58,7 @@ const SEASON_TINT: Record<Season, number> = {
   WINTER: 0xe4ebf2,
 }
 
-export interface FarmDay {
-  date: string // yyyy-MM-dd
-  count: number
-}
-
-// 달력처럼 월~일 7열 × 주. 1일이 수요일이면 셋째 칸부터 시작한다.
-interface DayCell extends FarmDay {
-  gx: number
-  gy: number
-  future: boolean
-}
+export type { FarmDay }
 
 // 뒷줄(gy 1~2)은 헛간·집 자리, 그 앞부터 밭. 밭 둘레에는 잔디 한 칸씩.
 // 건물은 2×2칸, 좌표는 맨 뒤 칸. 그림자가 오른쪽 위로 지므로 뒤에 잔디 한 줄을 둔다.
@@ -82,11 +73,14 @@ const TREES: { kind: typeof TREE_KINDS[number]; gx: number; gy: number }[] = [
   { kind: 'common1', gx: 0, gy: 5 }, { kind: 'pine1', gx: 0, gy: 7 },
 ]
 const TREE_TOP = 150 // 나무 꼭대기가 기준점에서 위로 몇 px인지 (카메라 범위 계산용)
+// 지평선: 농장 맨 뒤 꼭짓점(0,0)보다 잔디 두 줄쯤 먼 곳. 그 위로 하늘을 이만큼 보여준다.
+const HORIZON_Y = toScreen(0, 0).y - TILE_H * 3
+const SKY_HEIGHT = 110
 
 // 들판 장식 종류: 나올 확률(가중치), 크기, 겨울 버전 유무. 풀·꽃은 겨울엔 숨긴다.
 const DECOR_KINDS = [
-  { name: 'grass1', weight: 7, size: 0.5, snow: false, sway: true },
-  { name: 'grass2', weight: 5, size: 0.45, snow: false, sway: true },
+  { name: 'grass1', weight: 10, size: 0.5, snow: false, sway: true },
+  { name: 'grass2', weight: 6, size: 0.45, snow: false, sway: true },
   { name: 'flower_red', weight: 3, size: 0.42, snow: false, sway: true, plain: true },
   { name: 'flower_yellow', weight: 3, size: 0.42, snow: false, sway: true, plain: true },
   { name: 'flower_purple', weight: 2, size: 0.42, snow: false, sway: true, plain: true },
@@ -94,28 +88,29 @@ const DECOR_KINDS = [
   { name: 'plant2', weight: 2, size: 0.5, snow: false, sway: true },
   { name: 'bush1', weight: 2, size: 0.62, snow: true, sway: false },
   { name: 'bush2', weight: 2, size: 0.62, snow: true, sway: false },
-  { name: 'rock1', weight: 2, size: 0.5, snow: true, sway: false },
-  { name: 'rock2', weight: 1, size: 0.45, snow: true, sway: false },
-  { name: 'log', weight: 1, size: 0.6, snow: true, sway: false },
-  { name: 'stump', weight: 1, size: 0.55, snow: true, sway: false },
+  { name: 'rock1', weight: 1, size: 0.5, snow: true, sway: false },
+  { name: 'rock2', weight: 0.5, size: 0.45, snow: true, sway: false },
+  { name: 'log', weight: 0.5, size: 0.6, snow: true, sway: false },
+  { name: 'stump', weight: 0.5, size: 0.55, snow: true, sway: false },
 ]
 const DECOR_TOTAL = DECOR_KINDS.reduce((sum, kind) => sum + kind.weight, 0)
 
 // 들판에 장식을 흩뿌린다. 밭·건물·나무 자리는 피하고, 고정 난수라 새로고침해도 자리가 같다.
 // 건물·나무는 키가 커서, 바로 옆(같은 깊이 줄)에 놓인 장식이 지붕·나뭇잎 위에 그려질 수 있다.
 // 그래서 칸 자리뿐 아니라 화면에서 그 그림이 덮는 영역(기준점 위쪽 사각형)에도 놓지 않는다.
-function scatterDecor(ground: { w: number; h: number }, weeks: number) {
+function scatterDecor(ground: { w: number; h: number }) {
   const random = seededRandom(23)
   const covers = (at: { x: number; y: number }, halfWidth: number, height: number, p: { x: number; y: number }) =>
     Math.abs(p.x - at.x) < halfWidth && p.y < at.y + TILE_H * 1.2 && p.y > at.y - height
   const blocked = (gx: number, gy: number) => {
     const p = toScreen(gx, gy)
-    return (gx > FIELD_X - 0.9 && gx < FIELD_X + 6.9 && gy > FIELD_Y - 0.9 && gy < FIELD_Y + weeks - 0.1) ||
+    // 농장 구역(밭·건물·앞마당) 안은 깔끔하게 비워 둔다 — 장식은 바깥 들판에만
+    return (gx > -0.6 && gx < ground.w - 0.4 && gy > -0.6 && gy < ground.h + 0.4) ||
       BUILDINGS.some((b) => covers(toScreen(b.gx + 0.5, b.gy + 0.5), TILE_W * 1.7, 150, p)) ||
       TREES.some((t) => covers(toScreen(t.gx, t.gy), TILE_W * 0.75, TREE_TOP, p))
   }
   const items = []
-  for (let i = 0; i < 600 && items.length < 150; i++) {
+  for (let i = 0; i < 600 && items.length < 40; i++) {
     const gx = -6 + random() * (ground.w + 12)
     const gy = -3 + random() * (ground.h + 9)
     let pick = random() * DECOR_TOTAL
@@ -137,18 +132,6 @@ const MEADOW_PATCHES = (() => {
 const FIELD_X = 1
 const FIELD_Y = 3
 
-function layoutMonth(days: FarmDay[], today: string) {
-  if (!days.length) return { cells: [] as DayCell[], weeks: 5 }
-  const first = new Date(`${days[0].date}T00:00:00`)
-  const offset = (first.getDay() + 6) % 7 // 월=0 … 일=6
-  const cells = days.map((day, i) => ({
-    ...day,
-    gx: FIELD_X + (offset + i) % 7,
-    gy: FIELD_Y + Math.floor((offset + i) / 7),
-    future: day.date > today,
-  }))
-  return { cells, weeks: Math.ceil((offset + days.length) / 7) }
-}
 
 interface Props {
   days: FarmDay[]
@@ -221,7 +204,7 @@ function FarmWorld({ textures, days, today, season, selected, onSelect, sky }:
     return () => { app.renderer.off('resize', onResize) }
   }, [app, isInitialised])
 
-  const { cells, weeks } = useMemo(() => layoutMonth(days, today), [days, today])
+  const { cells, weeks } = useMemo(() => layoutMonth(days, today, { x: FIELD_X, y: FIELD_Y }), [days, today])
   const ground = { w: FIELD_X + 7 + 1, h: FIELD_Y + weeks + 1 }
 
   // 건물은 2×2칸이라 네 칸이 만나는 꼭짓점(칸 중심에서 반 칸씩)이 그림의 기준점이다.
@@ -229,24 +212,23 @@ function FarmWorld({ textures, days, today, season, selected, onSelect, sky }:
   const treeSeason = TREE_SEASON[season]
 
   // 바닥 마름모가 화면에 꽉 차게 배율·위치를 잡는다 — 카메라 역할. getLocalBounds()는 이미지 위쪽의
-  // 투명 여백까지 범위로 쳐서 위가 텅 빈다. 농장 + 맨 뒤 나무·건물 지붕 높이, 그 위로 하늘 몫을 조금 더.
-  const top = Math.min(...TREES.map((t) => toScreen(t.gx, t.gy).y - TREE_TOP), ...buildings.map((b) => b.y - 130))
-  const bottom = toScreen(ground.w - 1, ground.h - 1).y + TILE_H
-  const skyRoom = (bottom - top) * 0.14
-  const bounds = {
-    x: toScreen(0, ground.h - 1).x - TILE_W,
-    y: top - skyRoom,
-    w: toScreen(ground.w - 1, 0).x - toScreen(0, ground.h - 1).x + TILE_W * 2,
-    h: bottom - top + skyRoom,
-  }
+  // 투명 여백까지 범위로 쳐서 위가 텅 빈다. 주인공인 밭과 건물만 맞추고(가장자리 나무는 잘려도 된다 —
+  // 들판은 화면 밖으로 이어지니까), 위로는 지평선 너머 하늘 한 뼘을 더 넣는다.
+  const fieldLeft = toScreen(FIELD_X - 0.5, FIELD_Y + weeks - 0.5)
+  const fieldRight = toScreen(FIELD_X + 6.5, FIELD_Y - 0.5)
+  const fieldBottom = toScreen(FIELD_X + 6.5, FIELD_Y + weeks - 0.5)
+  const left = Math.min(fieldLeft.x, ...buildings.map((b) => b.x - TILE_W * 1.6)) - TILE_W * 0.5
+  const right = Math.max(fieldRight.x, ...buildings.map((b) => b.x + TILE_W * 1.6)) + TILE_W * 0.5
+  const top = Math.min(...buildings.map((b) => b.y - 140), HORIZON_Y - SKY_HEIGHT)
+  const bottom = fieldBottom.y + TILE_H
+  const bounds = { x: left, y: top, w: right - left, h: bottom - top }
   const PAD = 4
   const scale = Math.max(0, Math.min((size.w - PAD * 2) / bounds.w, (size.h - PAD * 2) / bounds.h))
   const offsetX = (size.w - bounds.w * scale) / 2 - bounds.x * scale
   const offsetY = (size.h - bounds.h * scale) / 2 - bounds.y * scale
-  const screen = (gx: number, gy: number) => { const p = toScreen(gx, gy); return { x: offsetX + p.x * scale, y: offsetY + p.y * scale } }
 
-  // 지평선: 농장 맨 뒤 꼭짓점보다 잔디 두 줄쯤 더 먼 곳. 그 위는 하늘, 아래는 끝없이 이어지는 땅이다.
-  const horizon = screen(0, 0).y - TILE_H * 3 * scale
+  // 지평선 위는 하늘, 아래는 끝없이 이어지는 땅이다.
+  const horizon = offsetY + HORIZON_Y * scale
 
   // 땅: 지평선 아래를 잔디 한 장으로 끝까지 채운다 — 섬처럼 떠 보이지 않게. 잔디를 칸(타일)으로 깔면
   // 타일 경계가 격자무늬로 보여서, 잔디는 이음새 없는 면 하나로 칠하고 밭 칸만 타일로 올린다
@@ -263,7 +245,7 @@ function FarmWorld({ textures, days, today, season, selected, onSelect, sky }:
       for (const k of [1, 0.75, 0.5]) g.ellipse(x, y, patch.r * k, (patch.r * k) / 2).fill({ color: patch.light ? 0xa2cc68 : 0x76a443, alpha: 0.1 })
     }
   }, [world.x, world.y, world.w, world.h])
-  const decor = useMemo(() => scatterDecor({ w: ground.w, h: ground.h }, weeks), [ground.w, ground.h, weeks])
+  const decor = useMemo(() => scatterDecor({ w: ground.w, h: ground.h }), [ground.w, ground.h])
   const winter = season === 'WINTER'
   const fieldTiles = cells.map((cell) => <Tile key={cell.date} gx={cell.gx} gy={cell.gy} texture={textures[cell.future ? 'tile_soil' : 'tile_tilled']} />)
 
