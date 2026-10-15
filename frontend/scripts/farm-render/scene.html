@@ -122,7 +122,7 @@ async function loadModel(base, name, palette = {}) {
 // 같은 작물의 1~4단계는 같은 배율이어야 자라는 게 보인다 — 다 자란 모델(ref)로 배율을 정한다.
 const fitCache = new Map()
 async function fitScale(base, ref, fit, maxHeight = 1.15) {
-  const key = `${base}${ref}:${fit}`
+  const key = `${base}${ref}:${fit}:${maxHeight}`
   if (!fitCache.has(key)) {
     const box = new THREE.Box3().setFromObject(await loadModel(base, ref))
     const size = box.getSize(new THREE.Vector3())
@@ -225,7 +225,7 @@ function clusters(tris) {
   return [...boxes.values()]
 }
 
-window.renderSprite = async ({ tile, model, base, ref, fit = 0.8, cols = 1, glow, palette, shadowCatcher = true }) => {
+window.renderSprite = async ({ tile, model, base, ref, fit = 0.8, cols = 1, maxHeight, glow, palette, shadowCatcher = true }) => {
   const scene = makeScene(cols)
   const camera = makeCamera(cols)
   renderer.setSize(W * cols, H * cols)
@@ -233,7 +233,7 @@ window.renderSprite = async ({ tile, model, base, ref, fit = 0.8, cols = 1, glow
   if (model) {
     const object = await loadModel(base, model, palette)
     if (glow) keepOnlyWindows(object, glow)
-    const scale = await fitScale(base, ref ?? model, fit, 1.15 * cols)
+    const scale = await fitScale(base, ref ?? model, fit, maxHeight ?? 1.15 * cols)
     object.scale.setScalar(scale)
     const box = new THREE.Box3().setFromObject(object)
     const center = box.getCenter(new THREE.Vector3())

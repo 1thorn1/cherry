@@ -13,25 +13,27 @@ extend({ Container, Graphics, Sprite })
 const TILE_W = 64 // 마름모 가로 절반
 const TILE_H = 32 // 마름모 세로 절반 (2:1 아이소메트릭)
 const ANCHOR = { x: 0.5, y: 150 / 192 }
+// 주마다 다른 작물을 심는다 — 밭이 한 줄씩 다른 색으로 보여서 실제 농장처럼 보인다.
+// scripts/farm-render/render.mjs의 CROPS와 같은 목록.
+const WEEK_CROPS = ['bushberries', 'corn', 'tomato', 'beet', 'pumpkin', 'apple'] as const
+type TreeSeason = 'green' | 'autumn' | 'snow'
+const TREE_KINDS = ['common1', 'common2', 'pine1', 'pine2'] as const
 const TEXTURES = [
   'tile_grass', 'tile_soil', 'tile_tilled',
-  'bushberries_1', 'bushberries_2', 'bushberries_3', 'bushberries_4',
-  'barn', 'barn_glow',
-] as const
-type TextureName = typeof TEXTURES[number]
+  ...WEEK_CROPS.flatMap((crop) => [1, 2, 3, 4].map((stage) => `${crop}_${stage}`)),
+  ...TREE_KINDS.flatMap((kind) => (['green', 'autumn', 'snow'] as TreeSeason[]).map((season) => `tree_${kind}_${season}`)),
+  'barn', 'barn_glow', 'house', 'house_glow',
+]
+type Textures = Record<string, Texture>
 
 // 깃허브 잔디처럼 그날 완료한 개수만큼 작물이 자란다. 고정 기준이라 같은 노력이면
-// 어느 달이든 같은 모습이다 (0 = 갈아만 둔 밭). ParkPage의 범례와 같은 순서.
-const CROP_STAGES: { min: number; texture: TextureName | null }[] = [
-  { min: 0, texture: null },
-  { min: 1, texture: 'bushberries_1' },
-  { min: 2, texture: 'bushberries_2' },
-  { min: 4, texture: 'bushberries_3' },
-  { min: 6, texture: 'bushberries_4' },
-]
+// 어느 달이든 같은 모습이다 (0 = 갈아만 둔 밭, 1~4 = 작물 단계). ParkPage의 범례와 같은 기준.
+const STAGE_MIN = [0, 1, 2, 4, 6]
 function stageOf(count: number) {
-  return CROP_STAGES.findLastIndex((stage) => count >= stage.min)
+  return STAGE_MIN.findLastIndex((min) => count >= min)
 }
+
+const TREE_SEASON: Record<Season, TreeSeason> = { SPRING: 'green', SUMMER: 'green', FALL: 'autumn', WINTER: 'snow' }
 
 // 격자 → 화면 좌표. gx가 늘면 오른쪽 아래, gy가 늘면 왼쪽 아래로 간다.
 function toScreen(gx: number, gy: number) {
@@ -62,8 +64,19 @@ interface DayCell extends FarmDay {
   future: boolean
 }
 
-// 뒷줄(gy 1~2)은 헛간 자리, 그 앞부터 밭. 밭 둘레에는 잔디 한 칸씩.
-const BARN = { gx: 1, gy: 1 } // 2×2칸 중 맨 뒤 칸. 그림자가 오른쪽 위로 지므로 뒤에 잔디 한 줄을 둔다
+// 뒷줄(gy 1~2)은 헛간·집 자리, 그 앞부터 밭. 밭 둘레에는 잔디 한 칸씩.
+// 건물은 2×2칸, 좌표는 맨 뒤 칸. 그림자가 오른쪽 위로 지므로 뒤에 잔디 한 줄을 둔다.
+const BUILDINGS = [
+  { name: 'barn', gx: 1, gy: 1 },
+  { name: 'house', gx: 5, gy: 1 },
+] as const
+// 나무는 섬의 뒤쪽 가장자리(위쪽 두 변)에만 — 앞쪽에 두면 밭을 가린다.
+const TREES: { kind: typeof TREE_KINDS[number]; gx: number; gy: number }[] = [
+  { kind: 'pine1', gx: 0, gy: 0 }, { kind: 'common1', gx: 3, gy: 0 }, { kind: 'common2', gx: 4, gy: 2 },
+  { kind: 'pine2', gx: 7, gy: 0 }, { kind: 'common2', gx: 8, gy: 1 }, { kind: 'pine2', gx: 0, gy: 3 },
+  { kind: 'common1', gx: 0, gy: 5 }, { kind: 'pine1', gx: 0, gy: 7 },
+]
+const TREE_TOP = 150 // 나무 꼭대기가 기준점에서 위로 몇 px인지 (카메라 범위 계산용)
 const FIELD_X = 1
 const FIELD_Y = 3
 
@@ -106,14 +119,14 @@ function useHour() {
 
 export default function FarmCanvas({ days, today, season = 'SPRING', selected = null, onSelect }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null)
-  const [textures, setTextures] = useState<Record<TextureName, Texture> | null>(null)
+  const [textures, setTextures] = useState<Textures | null>(null)
   const sky = skyAt(useHour())
 
   // Resources.Load와 비슷한 역할. 비동기라 다 받기 전까지는 캔버스를 비워둔다.
   useEffect(() => {
     let alive = true
     const urls = TEXTURES.map((name) => ({ alias: name, src: `/farm/q/${name}.png` }))
-    Assets.load(urls).then((loaded) => { if (alive) setTextures(loaded as Record<TextureName, Texture>) })
+    Assets.load(urls).then((loaded) => { if (alive) setTextures(loaded as Textures) })
     return () => { alive = false }
   }, [])
 
@@ -137,7 +150,7 @@ function hex(color: number) {
 }
 
 function FarmWorld({ textures, days, today, season, selected, onSelect, sky }:
-  Required<Omit<Props, 'onSelect'>> & Pick<Props, 'onSelect'> & { textures: Record<TextureName, Texture>; sky: Sky }) {
+  Required<Omit<Props, 'onSelect'>> & Pick<Props, 'onSelect'> & { textures: Textures; sky: Sky }) {
   // 첫 렌더 때는 Pixi 초기화(렌더러 생성)가 아직 안 끝나서 app.screen을 읽으면 터진다.
   const { app, isInitialised } = useApplication()
   const [size, setSize] = useState({ w: 0, h: 0 })
@@ -154,16 +167,19 @@ function FarmWorld({ textures, days, today, season, selected, onSelect, sky }:
   const { cells, weeks } = useMemo(() => layoutMonth(days, today), [days, today])
   const ground = { w: FIELD_X + 7 + 1, h: FIELD_Y + weeks + 1 }
 
-  // 헛간은 2×2칸이라 네 칸이 만나는 꼭짓점(칸 중심에서 반 칸씩)이 그림의 기준점이다.
-  const barn = toScreen(BARN.gx + 0.5, BARN.gy + 0.5)
+  // 건물은 2×2칸이라 네 칸이 만나는 꼭짓점(칸 중심에서 반 칸씩)이 그림의 기준점이다.
+  const buildings = BUILDINGS.map((b) => ({ ...b, ...toScreen(b.gx + 0.5, b.gy + 0.5), zIndex: depth(b.gx + 1, b.gy + 1, 2) }))
+  const treeSeason = TREE_SEASON[season]
 
   // 바닥 마름모가 화면에 꽉 차게 배율·위치를 잡는다 — 카메라 역할. getLocalBounds()는 이미지 위쪽의
-  // 투명 여백까지 범위로 쳐서 위가 텅 빈다. 바닥 외곽 + 헛간 지붕 높이만큼만 맞춘다.
+  // 투명 여백까지 범위로 쳐서 위가 텅 빈다. 바닥 외곽 + 맨 뒤 나무·건물 지붕 높이만큼만 맞춘다.
+  const top = Math.min(...TREES.map((t) => toScreen(t.gx, t.gy).y - TREE_TOP), ...buildings.map((b) => b.y - 130))
+  const bottom = toScreen(ground.w - 1, ground.h - 1).y + TILE_H + 12 // +12: 흙 두께
   const bounds = {
     x: toScreen(0, ground.h - 1).x - TILE_W,
-    y: Math.min(toScreen(0, 0).y - TILE_H - 40, barn.y - 130),
+    y: top,
     w: toScreen(ground.w - 1, 0).x - toScreen(0, ground.h - 1).x + TILE_W * 2,
-    h: toScreen(ground.w - 1, ground.h - 1).y - toScreen(0, 0).y + TILE_H * 2 + 52, // +12: 흙 두께
+    h: bottom - top,
   }
   const PAD = 4
   const scale = Math.max(0, Math.min((size.w - PAD * 2) / bounds.w, (size.h - PAD * 2) / bounds.h))
@@ -176,7 +192,7 @@ function FarmWorld({ textures, days, today, season, selected, onSelect, sky }:
   for (let gy = 0; gy < ground.h; gy++) {
     for (let gx = 0; gx < ground.w; gx++) {
       const cell = cellAt.get(`${gx},${gy}`)
-      const name: TextureName = !cell ? 'tile_grass' : cell.future ? 'tile_soil' : 'tile_tilled'
+      const name = !cell ? 'tile_grass' : cell.future ? 'tile_soil' : 'tile_tilled'
       groundTiles.push(<Tile key={`g${gx},${gy}`} gx={gx} gy={gy} texture={textures[name]} />)
     }
   }
@@ -192,16 +208,30 @@ function FarmWorld({ textures, days, today, season, selected, onSelect, sky }:
               추가돼도 순서가 꼬이지 않게 형제 순서 대신 zIndex로 정렬한다. */}
           <pixiContainer sortableChildren tint={SEASON_TINT[season]}>{groundTiles}</pixiContainer>
           <pixiContainer sortableChildren>
-            <pixiSprite texture={textures.barn} anchor={ANCHOR} x={barn.x} y={barn.y} zIndex={depth(BARN.gx + 1, BARN.gy + 1, 2)} />
+            {buildings.map((b) => <pixiSprite key={b.name} texture={textures[b.name]} anchor={ANCHOR} x={b.x} y={b.y} zIndex={b.zIndex} />)}
+            {TREES.map((t) => <Sway key={`${t.gx},${t.gy}`} {...toScreen(t.gx, t.gy)} zIndex={depth(t.gx, t.gy, 2)} seed={t.gx * 3 + t.gy}>
+              <pixiSprite texture={textures[`tree_${t.kind}_${treeSeason}`]} anchor={ANCHOR} />
+            </Sway>)}
             {cells.map((cell) => <DayPlot key={cell.date} cell={cell} textures={textures}
               isToday={cell.date === today} isSelected={cell.date === selected} onSelect={onSelect} />)}
           </pixiContainer>
         </pixiContainer>
         {/* 창문 불빛은 조명 바깥에 둬야 밤에 같이 어두워지지 않는다. 빛 번짐(흐린 사본) + 또렷한 창 */}
-        <WindowGlow texture={textures.barn_glow} x={barn.x} y={barn.y} night={sky.night} />
+        {buildings.map((b) => <WindowGlow key={b.name} texture={textures[`${b.name}_glow`]} x={b.x} y={b.y} night={sky.night} />)}
       </pixiContainer>
     </>
   )
+}
+
+// 나무가 바람에 천천히 흔들린다 (작물보다 느리고 작게)
+function Sway({ x, y, zIndex, seed, children }: { x: number; y: number; zIndex: number; seed: number; children: React.ReactNode }) {
+  const node = useRef<Container | null>(null)
+  const time = useRef(seed * 1.3)
+  useTick(useCallback((ticker: Ticker) => {
+    time.current += ticker.deltaMS / 1000
+    if (node.current) node.current.skew.x = Math.sin(time.current * 0.8) * 0.02
+  }, []))
+  return <pixiContainer ref={node} x={x} y={y} zIndex={zIndex}>{children}</pixiContainer>
 }
 
 function WindowGlow({ texture, x, y, night }: { texture: Texture; x: number; y: number; night: number }) {
@@ -294,7 +324,7 @@ const DIAMOND = [0, -TILE_H, TILE_W, 0, 0, TILE_H, -TILE_W, 0]
 
 // 하루 한 칸. 누르면 위아래로 눌렸다 튀어오른다 (useTick = 매 프레임 Update).
 function DayPlot({ cell, textures, isToday, isSelected, onSelect }:
-  { cell: DayCell; textures: Record<TextureName, Texture>; isToday: boolean; isSelected: boolean; onSelect?: (date: string) => void }) {
+  { cell: DayCell; textures: Textures; isToday: boolean; isSelected: boolean; onSelect?: (date: string) => void }) {
   const { x, y } = toScreen(cell.gx, cell.gy)
   const crop = useRef<Container | null>(null)
   const outline = useRef<Graphics | null>(null)
@@ -323,13 +353,14 @@ function DayPlot({ cell, textures, isToday, isSelected, onSelect }:
     g.poly(DIAMOND).stroke({ width: isSelected ? 4 : 3, color: isSelected ? 0xffffff : 0xffe7a3, alpha: 1 })
   }, [isToday, isSelected])
 
-  const stage = CROP_STAGES[stageOf(cell.count)]
+  const stage = stageOf(cell.count)
+  const cropName = WEEK_CROPS[(cell.gy - FIELD_Y) % WEEK_CROPS.length]
   return (
     <pixiContainer x={x} y={y} zIndex={depth(cell.gx, cell.gy, 2)} eventMode="static" cursor="pointer"
       hitArea={DAY_HIT} onPointerTap={() => { bounce.current = 0; onSelect?.(cell.date) }}>
       <pixiGraphics ref={outline} draw={drawOutline} />
       <pixiContainer ref={crop}>
-        {stage.texture && !cell.future && <pixiSprite texture={textures[stage.texture]} anchor={ANCHOR} />}
+        {stage > 0 && !cell.future && <pixiSprite texture={textures[`${cropName}_${stage}`]} anchor={ANCHOR} />}
       </pixiContainer>
     </pixiContainer>
   )
