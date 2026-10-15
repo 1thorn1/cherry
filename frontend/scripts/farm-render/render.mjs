@@ -23,7 +23,8 @@ export const SPRITES = {
   tile_grass: { tile: 'grass' },
   tile_soil: { tile: 'soil' },
   tile_tilled: { tile: 'tilled' },
-  ...Object.fromEntries(['Tomato', 'BushBerries', 'Corn', 'Wheat', 'Carrot', 'Lettuce', 'Pumpkin', 'Apple', 'Flower'].flatMap((crop) =>
+  // 앱에서 쓰는 작물만 굽는다. 다른 작물 시안이 필요하면 CROPS=Tomato,Corn 처럼 바꿔서 실행.
+  ...Object.fromEntries((process.env.CROPS ?? 'BushBerries').split(',').flatMap((crop) =>
     [1, 2, 3, 4].map((stage) => [`${crop.toLowerCase()}_${stage}`, {
       model: `${crop}_${stage}`, base: `/src/${crops}`, ref: `${crop}_4`, fit: crop === 'Apple' ? 0.95 : 0.8,
     }]))),

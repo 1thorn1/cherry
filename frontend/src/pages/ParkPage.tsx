@@ -16,11 +16,11 @@ const FarmCanvas = lazy(() => import('../components/FarmCanvas'))
 
 // FarmCanvas의 CROP_STAGES와 같은 순서. 범례는 HTML이라 PixiJS 청크를 끌어오지 않게 따로 둔다.
 const LEGEND = [
-  { image: 'dirtFarmland_N', label: '0개' },
-  { image: 'cornYoung_N', label: '1개' },
-  { image: 'cornYoungDouble_N', label: '2~3개' },
-  { image: 'corn_N', label: '4~5개' },
-  { image: 'cornDouble_N', label: '6개 이상' },
+  { image: null, label: '0개' },
+  { image: 'bushberries_1', label: '1개' },
+  { image: 'bushberries_2', label: '2~3개' },
+  { image: 'bushberries_3', label: '4~5개' },
+  { image: 'bushberries_4', label: '6개 이상' },
 ]
 
 const itemLabels: Record<string, string> = {
@@ -146,8 +146,7 @@ export default function ParkPage() {
         <div className="overflow-hidden p-4 sm:p-5" style={{ background: 'var(--hay)' }}>
           <div className="mx-auto max-w-3xl">
             <Suspense fallback={<div className="aspect-[16/10] w-full" />}>
-              <FarmCanvas days={days} today={today} season={farm.season} producing={farm.pending_productions.length > 0}
-                selected={selectedDate} onSelect={setSelectedDate} />
+              <FarmCanvas days={days} today={today} season={farm.season} selected={selectedDate} onSelect={setSelectedDate} />
             </Suspense>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--ink-muted)]">
               <p aria-live="polite">{selectedDay
@@ -155,8 +154,12 @@ export default function ParkPage() {
                 : '칸을 누르면 그날 기록을 볼 수 있어요.'}</p>
               <div className="flex items-center gap-1" aria-label="범례: 적음에서 많음까지">
                 <span>적음</span>
-                {LEGEND.map((step) => <span key={step.image} role="img" aria-label={step.label} title={step.label} className="inline-block h-8 w-8 bg-no-repeat"
-                  style={{ backgroundImage: `url(/farm/kenney/${step.image}.png)`, backgroundSize: '40px 80px', backgroundPosition: 'center bottom -4px' }} />)}
+                {/* 밭 타일 위에 그 단계 작물을 겹쳐 그린다 (배경 이미지 두 장) */}
+                {LEGEND.map((step) => <span key={step.label} role="img" aria-label={step.label} title={step.label} className="inline-block h-9 w-9 bg-no-repeat"
+                  style={{
+                    backgroundImage: [step.image && `url(/farm/q/${step.image}.png)`, 'url(/farm/q/tile_tilled.png)'].filter(Boolean).join(', '),
+                    backgroundSize: '44px 66px', backgroundPosition: 'center bottom -4px',
+                  }} />)}
                 <span>많음</span>
               </div>
             </div>
