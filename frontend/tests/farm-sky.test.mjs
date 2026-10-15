@@ -9,6 +9,7 @@ test('낮 12시는 밝은 하늘, 조명 그대로, 해만 떠 있다', () => {
   assert.equal(sky.night, 0)
   assert.equal(sky.sun.alpha, 1)
   assert.equal(sky.moon.alpha, 0)
+  assert.equal(sky.cloud, 0xffffff)
 })
 
 test('자정은 밤 — 창문 불빛이 다 켜지고 달이 하늘 한가운데', () => {
@@ -25,6 +26,7 @@ test('저녁 6시는 노을 — 해는 오른쪽으로 기울고 지평선이 �
   assert.equal(sky.phase, '노을')
   assert.ok(sky.sun.t > 0.85)
   assert.equal(sky.bottom, 0xffa66c)
+  assert.equal(sky.cloud, 0xffc199) // 구름도 노을빛
 })
 
 test('키프레임 사이는 부드럽게 섞인다 (갑자기 바뀌지 않음)', () => {

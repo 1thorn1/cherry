@@ -22,7 +22,7 @@ const TEXTURES = [
   'tile_grass', 'tile_soil', 'tile_tilled',
   ...WEEK_CROPS.flatMap((crop) => [1, 2, 3, 4].map((stage) => `${crop}_${stage}`)),
   ...TREE_KINDS.flatMap((kind) => (['green', 'autumn', 'snow'] as TreeSeason[]).map((season) => `tree_${kind}_${season}`)),
-  'barn', 'barn_glow', 'house', 'house_glow',
+  'barn', 'barn_glow', 'house', 'house_glow', 'cloud_1', 'cloud_2', 'cloud_3',
 ]
 type Textures = Record<string, Texture>
 
@@ -199,7 +199,7 @@ function FarmWorld({ textures, days, today, season, selected, onSelect, sky }:
 
   return (
     <>
-      <SkyBackdrop sky={sky} w={size.w} h={size.h} />
+      <SkyBackdrop sky={sky} w={size.w} h={size.h} textures={textures} />
       <pixiContainer x={offsetX} y={offsetY} scale={scale}>
         {/* 시간대 조명은 농장 전체에 색을 곱한다(밤이면 푸르스름하게 어둡게). 컨테이너의 tint는
             자식에게 곱해져 내려간다 — 바닥의 계절 색조와 겹쳐서 적용된다. */}
@@ -234,11 +234,18 @@ function Sway({ x, y, zIndex, seed, children }: { x: number; y: number; zIndex: 
   return <pixiContainer ref={node} x={x} y={y} zIndex={zIndex}>{children}</pixiContainer>
 }
 
+// 창문 불빛은 촛불처럼 아주 조금씩 일렁인다 (박자가 다른 사인파 두 개를 섞어 불규칙하게)
 function WindowGlow({ texture, x, y, night }: { texture: Texture; x: number; y: number; night: number }) {
   const blur = useMemo(() => new BlurFilter({ strength: 6, quality: 3 }), [])
+  const node = useRef<Container | null>(null)
+  const time = useRef(x * 0.01)
+  useTick(useCallback((ticker: Ticker) => {
+    const t = (time.current += ticker.deltaMS / 1000)
+    if (node.current) node.current.alpha = 0.9 + Math.sin(t * 6.3) * 0.05 + Math.sin(t * 13.7) * 0.04
+  }, []))
   if (night < 0.05) return null
   return (
-    <pixiContainer x={x} y={y}>
+    <pixiContainer ref={node} x={x} y={y}>
       <pixiSprite texture={texture} anchor={ANCHOR} alpha={night * 0.9} filters={[blur]} blendMode="add" />
       <pixiSprite texture={texture} anchor={ANCHOR} alpha={night} />
     </pixiContainer>
@@ -252,16 +259,69 @@ const STARS = (() => {
   return Array.from({ length: 46 }, () => ({ x: random(), y: random() * 0.55, r: 0.6 + random() * 1.1, group: Math.floor(random() * 3) }))
 })()
 
-// 하늘 배경: 위→지평선 그라데이션, 별(밤), 해·달. 화면 좌표(카메라 밖)에 그린다.
-function SkyBackdrop({ sky, w, h }: { sky: Sky; w: number; h: number }) {
+// 구름: 높이·크기·속도를 조금씩 달리해서 겹쳐 흘러가지 않게 한다. x는 시작 위치(화면 폭 비율).
+const CLOUDS = [
+  { texture: 'cloud_1', x: 0.05, y: 0.08, scale: 1.0, speed: 9 },
+  { texture: 'cloud_2', x: 0.55, y: 0.16, scale: 0.75, speed: 6 },
+  { texture: 'cloud_3', x: 0.82, y: 0.04, scale: 0.9, speed: 11 },
+  { texture: 'cloud_1', x: 0.3, y: 0.26, scale: 0.6, speed: 5 },
+]
+
+// 하늘 배경: 위→지평선 그라데이션, 별(밤), 해·달, 구름, 별똥별. 화면 좌표(카메라 밖)에 그린다.
+// 움직임은 전부 useTick(매 프레임 Update)에서 위치·투명도만 바꾼다 — React를 다시 그리지 않아 가볍다.
+function SkyBackdrop({ sky, w, h, textures }: { sky: Sky; w: number; h: number; textures: Textures }) {
   const stars = useRef<(Graphics | null)[]>([])
+  const sunHalo = useRef<Graphics | null>(null)
+  const moonBody = useRef<Container | null>(null)
+  const clouds = useRef<(Sprite | null)[]>([])
+  const shooting = useRef<Graphics | null>(null)
+  const meteor = useRef({ wait: 4, t: -1, x: 0, y: 0 }) // t < 0 이면 쉬는 중
   const time = useRef(0)
 
-  // 별 세 무리가 서로 다른 박자로 반짝인다 — 매 프레임 다시 그리지 않고 투명도만 바꾼다
+  // 해·달은 왼쪽에서 떠서 포물선을 그리며 오른쪽으로 진다. 화면 가운데는 섬이 가리므로 하늘이
+  // 보이는 위쪽 띠 안에서만 움직인다.
+  const orbit = (t: number) => ({ x: w * (0.06 + t * 0.88), y: h * 0.36 - Math.sin(t * Math.PI) * h * 0.26 })
+  const radius = Math.max(10, Math.min(w, h) * 0.045)
+  const cloudScale = Math.max(0.5, Math.min(w, h) / 420)
+  const moon = orbit(sky.moon.t)
+
   useTick(useCallback((ticker: Ticker) => {
-    time.current += ticker.deltaMS / 1000
-    stars.current.forEach((g, i) => { if (g) g.alpha = sky.night * (0.65 + Math.sin(time.current * (1.1 + i * 0.4) + i * 2) * 0.35) })
-  }, [sky.night]))
+    const dt = ticker.deltaMS / 1000
+    const t = (time.current += dt)
+    // 별 세 무리가 서로 다른 박자로 반짝인다
+    stars.current.forEach((g, i) => { if (g) g.alpha = sky.night * (0.65 + Math.sin(t * (1.1 + i * 0.4) + i * 2) * 0.35) })
+    // 햇무리가 천천히 숨 쉬듯 커졌다 작아진다
+    if (sunHalo.current) sunHalo.current.scale.set(1 + Math.sin(t * 1.2) * 0.07)
+    // 달은 둥실둥실 위아래로
+    if (moonBody.current) moonBody.current.y = moon.y + Math.sin(t * 0.7) * radius * 0.12
+    // 구름은 오른쪽으로 흘러가다 화면 밖으로 나가면 왼쪽에서 다시 들어온다
+    const span = w + 260 * cloudScale
+    clouds.current.forEach((sprite, i) => {
+      if (!sprite) return
+      const cloud = CLOUDS[i]
+      sprite.x = ((cloud.x * w + t * cloud.speed * cloudScale) % span) - 130 * cloudScale
+      sprite.y = cloud.y * h + Math.sin(t * 0.5 + i) * 2
+    })
+    // 별똥별: 밤에만, 몇 초에 한 번 왼쪽 위에서 오른쪽 아래로 그어진다
+    const m = meteor.current
+    const g = shooting.current
+    if (!g) return
+    if (m.t < 0) {
+      m.wait -= dt
+      if (m.wait <= 0 && sky.night > 0.6) Object.assign(m, { t: 0, x: w * (0.1 + Math.random() * 0.6), y: h * (0.03 + Math.random() * 0.15) })
+      return
+    }
+    m.t += dt / 0.9
+    g.clear()
+    if (m.t >= 1) { Object.assign(m, { t: -1, wait: 6 + Math.random() * 10 }); return }
+    const len = Math.min(w, h) * 0.22
+    const head = { x: m.x + len * m.t, y: m.y + len * 0.45 * m.t }
+    const fade = Math.sin(m.t * Math.PI) // 나타났다가 사라진다
+    const tail = { x: head.x - len * 0.6, y: head.y - len * 0.27 }
+    g.moveTo(tail.x, tail.y).lineTo(head.x, head.y).stroke({ width: 7, color: 0xcfe0ff, alpha: fade * 0.18 }) // 번짐
+    g.moveTo(tail.x, tail.y).lineTo(head.x, head.y).stroke({ width: 2.5, color: 0xffffff, alpha: fade * 0.9 })
+    g.circle(head.x, head.y, 3).fill({ color: 0xffffff, alpha: fade })
+  }, [sky.night, w, h, moon.y, radius, cloudScale]))
 
   const drawSky = useCallback((g: Graphics) => {
     g.clear()
@@ -278,18 +338,16 @@ function SkyBackdrop({ sky, w, h }: { sky: Sky; w: number; h: number }) {
     for (const star of STARS) if (star.group === group) g.circle(star.x * w, star.y * h, star.r).fill(0xffffff)
   }, [w, h])
 
-  // 해·달은 왼쪽에서 떠서 포물선을 그리며 오른쪽으로 진다. 화면 가운데는 섬이 가리므로 하늘이
-  // 보이는 위쪽 띠 안에서만 움직인다.
-  const orbit = (t: number) => ({ x: w * (0.06 + t * 0.88), y: h * 0.36 - Math.sin(t * Math.PI) * h * 0.26 })
-  const radius = Math.max(10, Math.min(w, h) * 0.045)
-
+  // 낮에는 노란 해, 지평선 가까이 가면 주황으로
+  const sunColor = mixColor(0xffb15c, 0xfff2a8, Math.sin(sky.sun.t * Math.PI))
+  const drawSunHalo = useCallback((g: Graphics) => {
+    g.clear()
+    for (const [scale, alpha] of [[2.6, 0.08], [1.8, 0.16], [1.3, 0.3]]) g.circle(0, 0, radius * scale).fill({ color: sunColor, alpha })
+  }, [radius, sunColor])
   const drawSun = useCallback((g: Graphics) => {
     g.clear()
-    // 낮에는 노란 해, 지평선 가까이 가면 주황으로
-    const color = mixColor(0xffb15c, 0xfff2a8, Math.sin(sky.sun.t * Math.PI))
-    for (const [scale, alpha] of [[2.6, 0.08], [1.8, 0.16], [1.3, 0.3]]) g.circle(0, 0, radius * scale).fill({ color, alpha })
-    g.circle(0, 0, radius).fill(color)
-  }, [radius, sky.sun.t])
+    g.circle(0, 0, radius).fill(sunColor)
+  }, [radius, sunColor])
 
   const drawMoon = useCallback((g: Graphics) => {
     g.clear()
@@ -300,13 +358,25 @@ function SkyBackdrop({ sky, w, h }: { sky: Sky; w: number; h: number }) {
   }, [radius])
 
   const sun = orbit(sky.sun.t)
-  const moon = orbit(sky.moon.t)
   return (
     <pixiContainer>
       <pixiGraphics draw={drawSky} />
       {[0, 1, 2].map((group) => <pixiGraphics key={group} ref={(g) => { stars.current[group] = g }} draw={drawStars(group)} alpha={sky.night} />)}
-      {sky.moon.alpha > 0 && <pixiGraphics draw={drawMoon} x={moon.x} y={moon.y} alpha={sky.moon.alpha} />}
-      {sky.sun.alpha > 0 && <pixiGraphics draw={drawSun} x={sun.x} y={sun.y} alpha={sky.sun.alpha} />}
+      <pixiGraphics ref={shooting} draw={() => {}} />
+      {sky.moon.alpha > 0 && (
+        <pixiContainer ref={moonBody} x={moon.x} y={moon.y} alpha={sky.moon.alpha}>
+          <pixiGraphics draw={drawMoon} />
+        </pixiContainer>
+      )}
+      {sky.sun.alpha > 0 && (
+        <pixiContainer x={sun.x} y={sun.y} alpha={sky.sun.alpha}>
+          <pixiGraphics ref={sunHalo} draw={drawSunHalo} />
+          <pixiGraphics draw={drawSun} />
+        </pixiContainer>
+      )}
+      {/* 구름은 해·달 앞을 지나간다. 밤엔 어둡고 조금 투명하게 */}
+      {CLOUDS.map((cloud, i) => <pixiSprite key={i} ref={(s) => { clouds.current[i] = s }} texture={textures[cloud.texture]}
+        anchor={0.5} scale={cloud.scale * cloudScale} tint={sky.cloud} alpha={1 - sky.night * 0.35} />)}
     </pixiContainer>
   )
 }

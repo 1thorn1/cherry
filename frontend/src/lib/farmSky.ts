@@ -8,19 +8,20 @@ interface Keyframe {
   bottom: number // 지평선 쪽 색
   light: number // 농장 전체에 곱하는 조명색 (흰색 = 그대로)
   night: number // 0 낮 ~ 1 밤. 창문 불빛·별의 밝기
+  cloud: number // 구름에 곱하는 색 (구름 그림은 흰색으로 구워 둠)
 }
 
-const NIGHT = { top: 0x0f1536, bottom: 0x2b3566, light: 0x6f7bab, night: 1 }
-const DAY = { top: 0x69bdee, bottom: 0xcdeefb, light: 0xffffff, night: 0 }
+const NIGHT = { top: 0x0f1536, bottom: 0x2b3566, light: 0x6f7bab, night: 1, cloud: 0x4a5482 }
+const DAY = { top: 0x69bdee, bottom: 0xcdeefb, light: 0xffffff, night: 0, cloud: 0xffffff }
 
 const KEYFRAMES: Keyframe[] = [
   { hour: 0, ...NIGHT },
   { hour: 4.5, ...NIGHT },
-  { hour: 6, top: 0x4c62a3, bottom: 0xf5b48f, light: 0xdcbcb4, night: 0.45 }, // 새벽
+  { hour: 6, top: 0x4c62a3, bottom: 0xf5b48f, light: 0xdcbcb4, night: 0.45, cloud: 0xffcfc0 }, // 새벽
   { hour: 7.5, ...DAY },
   { hour: 16.5, ...DAY },
-  { hour: 18, top: 0x5373b4, bottom: 0xffa66c, light: 0xffc8a0, night: 0.1 }, // 노을
-  { hour: 19.3, top: 0x272a5c, bottom: 0xb3647c, light: 0x9a8db2, night: 0.7 }, // 해 진 직후
+  { hour: 18, top: 0x5373b4, bottom: 0xffa66c, light: 0xffc8a0, night: 0.1, cloud: 0xffc199 }, // 노을
+  { hour: 19.3, top: 0x272a5c, bottom: 0xb3647c, light: 0x9a8db2, night: 0.7, cloud: 0x9e7f9e }, // 해 진 직후
   { hour: 20.5, ...NIGHT },
   { hour: 24, ...NIGHT },
 ]
@@ -33,6 +34,7 @@ export interface Sky {
   bottom: number
   light: number
   night: number
+  cloud: number
   // 하늘을 가로지르는 진행도(0 왼쪽 지평선 → 1 오른쪽 지평선)와 보이는 정도(0~1)
   sun: { t: number; alpha: number }
   moon: { t: number; alpha: number }
@@ -69,6 +71,7 @@ export function skyAt(hour: number): Sky {
     bottom: mixColor(from.bottom, to.bottom, t),
     light: mixColor(from.light, to.light, t),
     night: from.night + (to.night - from.night) * t,
+    cloud: mixColor(from.cloud, to.cloud, t),
     sun: arc(h, 5.5, 19.5),
     moon: arc(h, 18, 6),
   }

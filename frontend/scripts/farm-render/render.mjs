@@ -8,6 +8,7 @@
 //   Ultimate Nature/OBJ/           나무 (초록·가을·눈 버전)
 //   LowPoly Farm Buildings/OBJ/    헛간
 //   Medieval Village/Buildings/OBJ/ 집
+//   Ultimate Platformer/Nature/OBJ/ 구름
 // 원본 모델은 레포에 넣지 않는다(용량). 결과 PNG만 public/farm/q/에 커밋한다.
 // ONLY=barn,house 처럼 이름을 주면 그것만 다시 굽는다.
 import { chromium } from 'playwright'
@@ -26,6 +27,7 @@ const crops = '/src/Ultimate Crops/OBJ/'
 const nature = '/src/Ultimate Nature/OBJ/'
 const farm = '/src/LowPoly Farm Buildings/OBJ/'
 const village = '/src/Medieval Village/Buildings/OBJ/'
+const platformer = '/src/Ultimate Platformer/Nature/OBJ/'
 
 // 주차마다 다른 작물을 심는다 (FarmCanvas의 WEEK_CROPS와 같은 목록). 당근·밀은 1~3단계가 너무 작아 뺐다.
 export const CROPS = ['BushBerries', 'Corn', 'Tomato', 'Beet', 'Pumpkin', 'Apple']
@@ -52,6 +54,9 @@ export const SPRITES = {
   barn: { model: 'Barn', base: farm, cols: 2, fit: 1.7 },
   barn_glow: { model: 'Barn', base: farm, cols: 2, fit: 1.7, glow: { frames: 'White', walls: ['LightRed', 'DarkRed'], roof: 'RoofBlack' } },
   house: { model: 'House_2', base: village, cols: 2, fit: 1.5 },
+  // 하늘에 떠다니는 구름. 땅이 없으니 발밑 그림자는 굽지 않는다. 시간대 색은 앱에서 tint로 입히므로
+  // 원래 누런 회색 대신 거의 흰색으로 굽는다 (tint는 곱하기라 흰색이어야 색이 그대로 나온다).
+  ...Object.fromEntries([1, 2, 3].map((n) => [`cloud_${n}`, { model: `Cloud_${n}`, base: platformer, fit: 0.95, shadowCatcher: false, palette: { Cloud: '#f6f8fb' } }])),
   house_glow: { model: 'House_2', base: village, cols: 2, fit: 1.5, glow: { panes: ['Windows'] } },
 }
 
