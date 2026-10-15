@@ -45,6 +45,8 @@ function depth(gx: number, gy: number, layer = 0) {
   return (gx + gy) * 10 + layer
 }
 
+const GRASS_TOP = 0x8aba56 // tile_grass 윗면 색 (같은 조명으로 구운 값을 그대로 뽑음)
+
 const SEASON_TINT: Record<Season, number> = {
   SPRING: 0xffffff,
   SUMMER: 0xfff6dc,
@@ -172,54 +174,102 @@ function FarmWorld({ textures, days, today, season, selected, onSelect, sky }:
   const treeSeason = TREE_SEASON[season]
 
   // 바닥 마름모가 화면에 꽉 차게 배율·위치를 잡는다 — 카메라 역할. getLocalBounds()는 이미지 위쪽의
-  // 투명 여백까지 범위로 쳐서 위가 텅 빈다. 바닥 외곽 + 맨 뒤 나무·건물 지붕 높이만큼만 맞춘다.
+  // 투명 여백까지 범위로 쳐서 위가 텅 빈다. 농장 + 맨 뒤 나무·건물 지붕 높이, 그 위로 하늘 몫을 조금 더.
   const top = Math.min(...TREES.map((t) => toScreen(t.gx, t.gy).y - TREE_TOP), ...buildings.map((b) => b.y - 130))
-  const bottom = toScreen(ground.w - 1, ground.h - 1).y + TILE_H + 12 // +12: 흙 두께
+  const bottom = toScreen(ground.w - 1, ground.h - 1).y + TILE_H
+  const skyRoom = (bottom - top) * 0.14
   const bounds = {
     x: toScreen(0, ground.h - 1).x - TILE_W,
-    y: top,
+    y: top - skyRoom,
     w: toScreen(ground.w - 1, 0).x - toScreen(0, ground.h - 1).x + TILE_W * 2,
-    h: bottom - top,
+    h: bottom - top + skyRoom,
   }
   const PAD = 4
   const scale = Math.max(0, Math.min((size.w - PAD * 2) / bounds.w, (size.h - PAD * 2) / bounds.h))
   const offsetX = (size.w - bounds.w * scale) / 2 - bounds.x * scale
   const offsetY = (size.h - bounds.h * scale) / 2 - bounds.y * scale
+  const screen = (gx: number, gy: number) => { const p = toScreen(gx, gy); return { x: offsetX + p.x * scale, y: offsetY + p.y * scale } }
 
-  // 칸마다 바닥 하나: 지나간 날은 갈아둔 밭, 아직 안 온 날은 맨흙, 나머지는 잔디.
-  const cellAt = new Map(cells.map((cell) => [`${cell.gx},${cell.gy}`, cell]))
-  const groundTiles = []
-  for (let gy = 0; gy < ground.h; gy++) {
-    for (let gx = 0; gx < ground.w; gx++) {
-      const cell = cellAt.get(`${gx},${gy}`)
-      const name = !cell ? 'tile_grass' : cell.future ? 'tile_soil' : 'tile_tilled'
-      groundTiles.push(<Tile key={`g${gx},${gy}`} gx={gx} gy={gy} texture={textures[name]} />)
-    }
-  }
+  // 지평선: 농장 맨 뒤 꼭짓점보다 잔디 두 줄쯤 더 먼 곳. 그 위는 하늘, 아래는 끝없이 이어지는 땅이다.
+  const horizon = screen(0, 0).y - TILE_H * 3 * scale
 
+  // 땅: 지평선 아래를 잔디 한 장으로 끝까지 채운다 — 섬처럼 떠 보이지 않게. 잔디를 칸(타일)으로 깔면
+  // 타일 경계가 격자무늬로 보여서, 잔디는 이음새 없는 면 하나로 칠하고 밭 칸만 타일로 올린다
+  // (밭 흙 두께가 살짝 보여서 두둑이 올라온 것처럼 보인다). 색은 잔디 타일 윗면과 같은 색.
+  const world = { x: -offsetX / scale, y: (horizon - offsetY) / scale, w: size.w / scale, h: (size.h - horizon) / scale }
+  const drawMeadow = useCallback((g: Graphics) => {
+    g.clear()
+    if (world.w > 0 && world.h > 0) g.rect(world.x, world.y, world.w, world.h + 2).fill(GRASS_TOP)
+  }, [world.x, world.y, world.w, world.h])
+  const fieldTiles = cells.map((cell) => <Tile key={cell.date} gx={cell.gx} gy={cell.gy} texture={textures[cell.future ? 'tile_soil' : 'tile_tilled']} />)
+
+  // 같은 카메라(위치·배율)·같은 조명을 쓰는 두 층: 땅(하늘보다 뒤) / 농장 물건(하늘보다 앞)
+  const camera = { x: offsetX, y: offsetY, scale }
   return (
     <>
-      <SkyBackdrop sky={sky} w={size.w} h={size.h} textures={textures} />
-      <pixiContainer x={offsetX} y={offsetY} scale={scale}>
-        {/* 시간대 조명은 농장 전체에 색을 곱한다(밤이면 푸르스름하게 어둡게). 컨테이너의 tint는
-            자식에게 곱해져 내려간다 — 바닥의 계절 색조와 겹쳐서 적용된다. */}
-        <pixiContainer tint={sky.light}>
-          {/* 바닥은 두께가 있어서 뒤 칸 옆면이 앞 칸을 덮으면 안 된다. 데이터가 늦게 와서 칸이 나중에
-              추가돼도 순서가 꼬이지 않게 형제 순서 대신 zIndex로 정렬한다. */}
-          <pixiContainer sortableChildren tint={SEASON_TINT[season]}>{groundTiles}</pixiContainer>
-          <pixiContainer sortableChildren>
-            {buildings.map((b) => <pixiSprite key={b.name} texture={textures[b.name]} anchor={ANCHOR} x={b.x} y={b.y} zIndex={b.zIndex} />)}
-            {TREES.map((t) => <Sway key={`${t.gx},${t.gy}`} {...toScreen(t.gx, t.gy)} zIndex={depth(t.gx, t.gy, 2)} seed={t.gx * 3 + t.gy}>
-              <pixiSprite texture={textures[`tree_${t.kind}_${treeSeason}`]} anchor={ANCHOR} />
-            </Sway>)}
-            {cells.map((cell) => <DayPlot key={cell.date} cell={cell} textures={textures}
-              isToday={cell.date === today} isSelected={cell.date === selected} onSelect={onSelect} />)}
-          </pixiContainer>
+      {/* 시간대 조명은 색을 곱한다(밤이면 푸르스름하게 어둡게). 컨테이너의 tint는 자식에게 곱해져
+          내려간다 — 바닥의 계절 색조와 겹쳐서 적용된다. */}
+      <pixiContainer {...camera} tint={sky.light}>
+        {/* 바닥은 두께가 있어서 뒤 칸 옆면이 앞 칸을 덮으면 안 된다. 데이터가 늦게 와서 칸이 나중에
+            추가돼도 순서가 꼬이지 않게 형제 순서 대신 zIndex로 정렬한다. */}
+        <pixiContainer tint={SEASON_TINT[season]}>
+          <pixiGraphics draw={drawMeadow} />
+          <pixiContainer sortableChildren>{fieldTiles}</pixiContainer>
+        </pixiContainer>
+      </pixiContainer>
+      <SkyBackdrop sky={sky} w={size.w} horizon={horizon} textures={textures} />
+      <Horizon w={size.w} y={horizon} scale={scale} sky={sky} textures={textures} treeSeason={treeSeason} />
+      <pixiContainer {...camera}>
+        <pixiContainer sortableChildren tint={sky.light}>
+          {buildings.map((b) => <pixiSprite key={b.name} texture={textures[b.name]} anchor={ANCHOR} x={b.x} y={b.y} zIndex={b.zIndex} />)}
+          {TREES.map((t) => <Sway key={`${t.gx},${t.gy}`} {...toScreen(t.gx, t.gy)} zIndex={depth(t.gx, t.gy, 2)} seed={t.gx * 3 + t.gy}>
+            <pixiSprite texture={textures[`tree_${t.kind}_${treeSeason}`]} anchor={ANCHOR} />
+          </Sway>)}
+          {cells.map((cell) => <DayPlot key={cell.date} cell={cell} textures={textures}
+            isToday={cell.date === today} isSelected={cell.date === selected} onSelect={onSelect} />)}
         </pixiContainer>
         {/* 창문 불빛은 조명 바깥에 둬야 밤에 같이 어두워지지 않는다. 빛 번짐(흐린 사본) + 또렷한 창 */}
         {buildings.map((b) => <WindowGlow key={b.name} texture={textures[`${b.name}_glow`]} x={b.x} y={b.y} night={sky.night} />)}
       </pixiContainer>
     </>
+  )
+}
+
+// 지평선에 늘어선 먼 숲 + 땅 위로 옅게 깔린 안개. 멀리 있는 것일수록 하늘색에 묻히게(공기 원근법)
+// 작고 푸르스름하게 그린다. 나무 배치는 고정 난수라 새로고침해도 같다.
+function Horizon({ w, y, scale, sky, textures, treeSeason }:
+  { w: number; y: number; scale: number; sky: Sky; textures: Textures; treeSeason: TreeSeason }) {
+  const step = TILE_W * scale * 0.42
+  const trees = useMemo(() => {
+    const random = seededRandom(11)
+    const count = Math.ceil(w / Math.max(step, 1)) + 2
+    return Array.from({ length: count }, (_, i) => ({
+      x: (i - 0.5) * step + random() * step * 0.5,
+      y: random() * 4 * scale,
+      kind: TREE_KINDS[Math.floor(random() * TREE_KINDS.length)],
+      size: 0.32 + random() * 0.14,
+    }))
+  }, [w, step, scale])
+
+  const drawHaze = useCallback((g: Graphics) => {
+    g.clear()
+    if (!w) return
+    const r = (sky.bottom >> 16) & 0xff, gr = (sky.bottom >> 8) & 0xff, b = sky.bottom & 0xff
+    const haze = new FillGradient({
+      type: 'linear', start: { x: 0, y: 0 }, end: { x: 0, y: 1 }, textureSpace: 'local',
+      colorStops: [{ offset: 0, color: `rgba(${r},${gr},${b},0.75)` }, { offset: 1, color: `rgba(${r},${gr},${b},0)` }],
+    })
+    g.rect(0, y - 2, w, 46 * scale + 2).fill(haze)
+  }, [w, y, scale, sky.bottom])
+
+  return (
+    <pixiContainer>
+      <pixiContainer tint={mixColor(sky.light, 0x9db3c9, 0.4)} alpha={0.95}>
+        {trees.map((t, i) => <pixiSprite key={i} texture={textures[`tree_${t.kind}_${treeSeason}`]} anchor={ANCHOR}
+          x={t.x} y={y + t.y + 6 * scale} scale={t.size * scale} />)}
+      </pixiContainer>
+      <pixiGraphics draw={drawHaze} />
+    </pixiContainer>
   )
 }
 
@@ -252,10 +302,13 @@ function WindowGlow({ texture, x, y, night }: { texture: Texture; x: number; y: 
   )
 }
 
-// 별 자리는 고정 — 새로고침할 때마다 바뀌면 어색하다. 간단한 난수 생성기(LCG)로 매번 같은 배치를 만든다.
+// 별·먼 숲 배치는 고정 — 새로고침할 때마다 바뀌면 어색하다. 간단한 난수 생성기(LCG)로 매번 같은 배치를 만든다.
+function seededRandom(start: number) {
+  let seed = start
+  return () => (seed = (seed * 16807) % 2147483647) / 2147483647
+}
 const STARS = (() => {
-  let seed = 7
-  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const random = seededRandom(7)
   return Array.from({ length: 46 }, () => ({ x: random(), y: random() * 0.55, r: 0.6 + random() * 1.1, group: Math.floor(random() * 3) }))
 })()
 
@@ -267,9 +320,9 @@ const CLOUDS = [
   { texture: 'cloud_1', x: 0.3, y: 0.26, scale: 0.6, speed: 5 },
 ]
 
-// 하늘 배경: 위→지평선 그라데이션, 별(밤), 해·달, 구름, 별똥별. 화면 좌표(카메라 밖)에 그린다.
+// 하늘: 화면 위 ~ 지평선(horizon)까지. 그라데이션, 별(밤), 해·달, 구름, 별똥별. 화면 좌표(카메라 밖)에 그린다.
 // 움직임은 전부 useTick(매 프레임 Update)에서 위치·투명도만 바꾼다 — React를 다시 그리지 않아 가볍다.
-function SkyBackdrop({ sky, w, h, textures }: { sky: Sky; w: number; h: number; textures: Textures }) {
+function SkyBackdrop({ sky, w, horizon: h, textures }: { sky: Sky; w: number; horizon: number; textures: Textures }) {
   const stars = useRef<(Graphics | null)[]>([])
   const sunHalo = useRef<Graphics | null>(null)
   const moonBody = useRef<Container | null>(null)
@@ -278,11 +331,10 @@ function SkyBackdrop({ sky, w, h, textures }: { sky: Sky; w: number; h: number; 
   const meteor = useRef({ wait: 4, t: -1, x: 0, y: 0 }) // t < 0 이면 쉬는 중
   const time = useRef(0)
 
-  // 해·달은 왼쪽에서 떠서 포물선을 그리며 오른쪽으로 진다. 화면 가운데는 섬이 가리므로 하늘이
-  // 보이는 위쪽 띠 안에서만 움직인다.
-  const orbit = (t: number) => ({ x: w * (0.06 + t * 0.88), y: h * 0.36 - Math.sin(t * Math.PI) * h * 0.26 })
-  const radius = Math.max(10, Math.min(w, h) * 0.045)
-  const cloudScale = Math.max(0.5, Math.min(w, h) / 420)
+  // 해·달은 왼쪽 지평선에서 떠서 포물선을 그리며 오른쪽 지평선으로 진다.
+  const radius = Math.max(9, Math.min(w * 0.03, h * 0.12))
+  const orbit = (t: number) => ({ x: w * (0.06 + t * 0.88), y: h - Math.sin(t * Math.PI) * (h - radius * 2) })
+  const cloudScale = Math.max(0.45, Math.min(w / 900, h / 220))
   const moon = orbit(sky.moon.t)
 
   useTick(useCallback((ticker: Ticker) => {
@@ -300,7 +352,7 @@ function SkyBackdrop({ sky, w, h, textures }: { sky: Sky; w: number; h: number; 
       if (!sprite) return
       const cloud = CLOUDS[i]
       sprite.x = ((cloud.x * w + t * cloud.speed * cloudScale) % span) - 130 * cloudScale
-      sprite.y = cloud.y * h + Math.sin(t * 0.5 + i) * 2
+      sprite.y = (0.12 + cloud.y * 1.9) * h + Math.sin(t * 0.5 + i) * 2
     })
     // 별똥별: 밤에만, 몇 초에 한 번 왼쪽 위에서 오른쪽 아래로 그어진다
     const m = meteor.current
@@ -308,13 +360,13 @@ function SkyBackdrop({ sky, w, h, textures }: { sky: Sky; w: number; h: number; 
     if (!g) return
     if (m.t < 0) {
       m.wait -= dt
-      if (m.wait <= 0 && sky.night > 0.6) Object.assign(m, { t: 0, x: w * (0.1 + Math.random() * 0.6), y: h * (0.03 + Math.random() * 0.15) })
+      if (m.wait <= 0 && sky.night > 0.6) Object.assign(m, { t: 0, x: w * (0.1 + Math.random() * 0.6), y: h * (0.05 + Math.random() * 0.3) })
       return
     }
     m.t += dt / 0.9
     g.clear()
     if (m.t >= 1) { Object.assign(m, { t: -1, wait: 6 + Math.random() * 10 }); return }
-    const len = Math.min(w, h) * 0.22
+    const len = Math.min(w * 0.22, h * 0.6)
     const head = { x: m.x + len * m.t, y: m.y + len * 0.45 * m.t }
     const fade = Math.sin(m.t * Math.PI) // 나타났다가 사라진다
     const tail = { x: head.x - len * 0.6, y: head.y - len * 0.27 }
@@ -335,7 +387,7 @@ function SkyBackdrop({ sky, w, h, textures }: { sky: Sky; w: number; h: number; 
 
   const drawStars = useCallback((group: number) => (g: Graphics) => {
     g.clear()
-    for (const star of STARS) if (star.group === group) g.circle(star.x * w, star.y * h, star.r).fill(0xffffff)
+    for (const star of STARS) if (star.group === group) g.circle(star.x * w, (star.y / 0.55) * h * 0.92, star.r).fill(0xffffff)
   }, [w, h])
 
   // 낮에는 노란 해, 지평선 가까이 가면 주황으로
