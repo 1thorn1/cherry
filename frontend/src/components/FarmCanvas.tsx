@@ -1,6 +1,7 @@
 import { Application, extend, useApplication, useTick } from '@pixi/react'
-import { Assets, Container, Graphics, Polygon, Sprite, type Texture, type Ticker } from 'pixi.js'
+import { Assets, BlurFilter, Container, FillGradient, Graphics, Polygon, Sprite, type Texture, type Ticker } from 'pixi.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { currentHour, mixColor, skyAt, type Sky } from '../lib/farmSky'
 import type { Season } from '../types/farm'
 
 // @pixi/react는 쓸 클래스만 등록해서 번들을 작게 유지한다 (<pixiSprite> 등으로 쓰게 된다).
@@ -15,6 +16,7 @@ const ANCHOR = { x: 0.5, y: 150 / 192 }
 const TEXTURES = [
   'tile_grass', 'tile_soil', 'tile_tilled',
   'bushberries_1', 'bushberries_2', 'bushberries_3', 'bushberries_4',
+  'barn', 'barn_glow',
 ] as const
 type TextureName = typeof TEXTURES[number]
 
@@ -60,8 +62,10 @@ interface DayCell extends FarmDay {
   future: boolean
 }
 
-const FIELD_X = 1 // 밭 둘레에 잔디 한 칸씩
-const FIELD_Y = 1
+// 뒷줄(gy 1~2)은 헛간 자리, 그 앞부터 밭. 밭 둘레에는 잔디 한 칸씩.
+const BARN = { gx: 1, gy: 1 } // 2×2칸 중 맨 뒤 칸. 그림자가 오른쪽 위로 지므로 뒤에 잔디 한 줄을 둔다
+const FIELD_X = 1
+const FIELD_Y = 3
 
 function layoutMonth(days: FarmDay[], today: string) {
   if (!days.length) return { cells: [] as DayCell[], weeks: 5 }
@@ -84,9 +88,26 @@ interface Props {
   onSelect?: (date: string) => void
 }
 
+// 지금 시각(시 단위 소수). 1분마다 다시 읽는다. 주소에 ?hour=19.5 를 붙이면 그 시각으로 고정 —
+// 밤·노을 화면을 낮에도 확인해 보려는 용도.
+function useHour() {
+  const fixed = useMemo(() => {
+    const value = Number(new URLSearchParams(window.location.search).get('hour') ?? NaN)
+    return Number.isFinite(value) ? value : null
+  }, [])
+  const [hour, setHour] = useState(() => currentHour())
+  useEffect(() => {
+    if (fixed !== null) return
+    const id = window.setInterval(() => setHour(currentHour()), 60_000)
+    return () => window.clearInterval(id)
+  }, [fixed])
+  return fixed ?? hour
+}
+
 export default function FarmCanvas({ days, today, season = 'SPRING', selected = null, onSelect }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const [textures, setTextures] = useState<Record<TextureName, Texture> | null>(null)
+  const sky = skyAt(useHour())
 
   // Resources.Load와 비슷한 역할. 비동기라 다 받기 전까지는 캔버스를 비워둔다.
   useEffect(() => {
@@ -98,19 +119,25 @@ export default function FarmCanvas({ days, today, season = 'SPRING', selected = 
 
   const grown = days.filter((day) => day.count > 0).length
   return (
+    // 그림을 받기 전에도 하늘색은 먼저 깔아둬서 빈 칸이 번쩍이지 않게 한다
     <div ref={wrapRef} className="relative aspect-[16/10] w-full overflow-hidden [&>canvas]:absolute [&>canvas]:inset-0" role="img"
-      aria-label={`이번 달 농장. ${days.length}일 중 ${grown}일에 작물이 자랐어요.`}>
+      style={{ background: `linear-gradient(${hex(sky.top)}, ${hex(sky.bottom)})` }}
+      aria-label={`이번 달 농장, 지금은 ${sky.phase}. ${days.length}일 중 ${grown}일에 작물이 자랐어요.`}>
       {textures && (
         <Application resizeTo={wrapRef} backgroundAlpha={0} antialias autoDensity resolution={window.devicePixelRatio || 1}>
-          <FarmWorld textures={textures} days={days} today={today} season={season} selected={selected} onSelect={onSelect} />
+          <FarmWorld textures={textures} days={days} today={today} season={season} selected={selected} onSelect={onSelect} sky={sky} />
         </Application>
       )}
     </div>
   )
 }
 
-function FarmWorld({ textures, days, today, season, selected, onSelect }:
-  Required<Omit<Props, 'onSelect'>> & Pick<Props, 'onSelect'> & { textures: Record<TextureName, Texture> }) {
+function hex(color: number) {
+  return `#${color.toString(16).padStart(6, '0')}`
+}
+
+function FarmWorld({ textures, days, today, season, selected, onSelect, sky }:
+  Required<Omit<Props, 'onSelect'>> & Pick<Props, 'onSelect'> & { textures: Record<TextureName, Texture>; sky: Sky }) {
   // 첫 렌더 때는 Pixi 초기화(렌더러 생성)가 아직 안 끝나서 app.screen을 읽으면 터진다.
   const { app, isInitialised } = useApplication()
   const [size, setSize] = useState({ w: 0, h: 0 })
@@ -127,11 +154,14 @@ function FarmWorld({ textures, days, today, season, selected, onSelect }:
   const { cells, weeks } = useMemo(() => layoutMonth(days, today), [days, today])
   const ground = { w: FIELD_X + 7 + 1, h: FIELD_Y + weeks + 1 }
 
+  // 헛간은 2×2칸이라 네 칸이 만나는 꼭짓점(칸 중심에서 반 칸씩)이 그림의 기준점이다.
+  const barn = toScreen(BARN.gx + 0.5, BARN.gy + 0.5)
+
   // 바닥 마름모가 화면에 꽉 차게 배율·위치를 잡는다 — 카메라 역할. getLocalBounds()는 이미지 위쪽의
-  // 투명 여백까지 범위로 쳐서 위가 텅 빈다. 바닥 외곽 + 맨 뒷줄 작물 키만큼만 맞춘다.
+  // 투명 여백까지 범위로 쳐서 위가 텅 빈다. 바닥 외곽 + 헛간 지붕 높이만큼만 맞춘다.
   const bounds = {
     x: toScreen(0, ground.h - 1).x - TILE_W,
-    y: toScreen(0, 0).y - TILE_H - 40,
+    y: Math.min(toScreen(0, 0).y - TILE_H - 40, barn.y - 130),
     w: toScreen(ground.w - 1, 0).x - toScreen(0, ground.h - 1).x + TILE_W * 2,
     h: toScreen(ground.w - 1, ground.h - 1).y - toScreen(0, 0).y + TILE_H * 2 + 52, // +12: 흙 두께
   }
@@ -152,17 +182,105 @@ function FarmWorld({ textures, days, today, season, selected, onSelect }:
   }
 
   return (
-    <pixiContainer x={offsetX} y={offsetY} scale={scale}>
-      {/* 바닥은 두께가 있어서 뒤 칸 옆면이 앞 칸을 덮으면 안 된다. 데이터가 늦게 와서 칸이 나중에
-          추가돼도 순서가 꼬이지 않게 형제 순서 대신 zIndex로 정렬한다. */}
-      <pixiContainer sortableChildren tint={SEASON_TINT[season]}>{groundTiles}</pixiContainer>
-      <pixiContainer sortableChildren>
-        {cells.map((cell) => <DayPlot key={cell.date} cell={cell} textures={textures}
-          isToday={cell.date === today} isSelected={cell.date === selected} onSelect={onSelect} />)}
+    <>
+      <SkyBackdrop sky={sky} w={size.w} h={size.h} />
+      <pixiContainer x={offsetX} y={offsetY} scale={scale}>
+        {/* 시간대 조명은 농장 전체에 색을 곱한다(밤이면 푸르스름하게 어둡게). 컨테이너의 tint는
+            자식에게 곱해져 내려간다 — 바닥의 계절 색조와 겹쳐서 적용된다. */}
+        <pixiContainer tint={sky.light}>
+          {/* 바닥은 두께가 있어서 뒤 칸 옆면이 앞 칸을 덮으면 안 된다. 데이터가 늦게 와서 칸이 나중에
+              추가돼도 순서가 꼬이지 않게 형제 순서 대신 zIndex로 정렬한다. */}
+          <pixiContainer sortableChildren tint={SEASON_TINT[season]}>{groundTiles}</pixiContainer>
+          <pixiContainer sortableChildren>
+            <pixiSprite texture={textures.barn} anchor={ANCHOR} x={barn.x} y={barn.y} zIndex={depth(BARN.gx + 1, BARN.gy + 1, 2)} />
+            {cells.map((cell) => <DayPlot key={cell.date} cell={cell} textures={textures}
+              isToday={cell.date === today} isSelected={cell.date === selected} onSelect={onSelect} />)}
+          </pixiContainer>
+        </pixiContainer>
+        {/* 창문 불빛은 조명 바깥에 둬야 밤에 같이 어두워지지 않는다. 빛 번짐(흐린 사본) + 또렷한 창 */}
+        <WindowGlow texture={textures.barn_glow} x={barn.x} y={barn.y} night={sky.night} />
       </pixiContainer>
+    </>
+  )
+}
+
+function WindowGlow({ texture, x, y, night }: { texture: Texture; x: number; y: number; night: number }) {
+  const blur = useMemo(() => new BlurFilter({ strength: 6, quality: 3 }), [])
+  if (night < 0.05) return null
+  return (
+    <pixiContainer x={x} y={y}>
+      <pixiSprite texture={texture} anchor={ANCHOR} alpha={night * 0.9} filters={[blur]} blendMode="add" />
+      <pixiSprite texture={texture} anchor={ANCHOR} alpha={night} />
     </pixiContainer>
   )
 }
+
+// 별 자리는 고정 — 새로고침할 때마다 바뀌면 어색하다. 간단한 난수 생성기(LCG)로 매번 같은 배치를 만든다.
+const STARS = (() => {
+  let seed = 7
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  return Array.from({ length: 46 }, () => ({ x: random(), y: random() * 0.55, r: 0.6 + random() * 1.1, group: Math.floor(random() * 3) }))
+})()
+
+// 하늘 배경: 위→지평선 그라데이션, 별(밤), 해·달. 화면 좌표(카메라 밖)에 그린다.
+function SkyBackdrop({ sky, w, h }: { sky: Sky; w: number; h: number }) {
+  const stars = useRef<(Graphics | null)[]>([])
+  const time = useRef(0)
+
+  // 별 세 무리가 서로 다른 박자로 반짝인다 — 매 프레임 다시 그리지 않고 투명도만 바꾼다
+  useTick(useCallback((ticker: Ticker) => {
+    time.current += ticker.deltaMS / 1000
+    stars.current.forEach((g, i) => { if (g) g.alpha = sky.night * (0.65 + Math.sin(time.current * (1.1 + i * 0.4) + i * 2) * 0.35) })
+  }, [sky.night]))
+
+  const drawSky = useCallback((g: Graphics) => {
+    g.clear()
+    if (!w || !h) return
+    const gradient = new FillGradient({
+      type: 'linear', start: { x: 0, y: 0 }, end: { x: 0, y: 1 }, textureSpace: 'local',
+      colorStops: [{ offset: 0, color: sky.top }, { offset: 1, color: sky.bottom }],
+    })
+    g.rect(0, 0, w, h).fill(gradient)
+  }, [sky.top, sky.bottom, w, h])
+
+  const drawStars = useCallback((group: number) => (g: Graphics) => {
+    g.clear()
+    for (const star of STARS) if (star.group === group) g.circle(star.x * w, star.y * h, star.r).fill(0xffffff)
+  }, [w, h])
+
+  // 해·달은 왼쪽에서 떠서 포물선을 그리며 오른쪽으로 진다. 화면 가운데는 섬이 가리므로 하늘이
+  // 보이는 위쪽 띠 안에서만 움직인다.
+  const orbit = (t: number) => ({ x: w * (0.06 + t * 0.88), y: h * 0.36 - Math.sin(t * Math.PI) * h * 0.26 })
+  const radius = Math.max(10, Math.min(w, h) * 0.045)
+
+  const drawSun = useCallback((g: Graphics) => {
+    g.clear()
+    // 낮에는 노란 해, 지평선 가까이 가면 주황으로
+    const color = mixColor(0xffb15c, 0xfff2a8, Math.sin(sky.sun.t * Math.PI))
+    for (const [scale, alpha] of [[2.6, 0.08], [1.8, 0.16], [1.3, 0.3]]) g.circle(0, 0, radius * scale).fill({ color, alpha })
+    g.circle(0, 0, radius).fill(color)
+  }, [radius, sky.sun.t])
+
+  const drawMoon = useCallback((g: Graphics) => {
+    g.clear()
+    for (const [scale, alpha] of [[2.4, 0.06], [1.6, 0.12]]) g.circle(0, 0, radius * scale).fill({ color: 0xdfe6ff, alpha })
+    // 초승달: 둥근 달에서 살짝 비킨 원을 오려낸다
+    g.circle(0, 0, radius).fill(0xf6f1d8)
+    g.circle(radius * 0.45, -radius * 0.25, radius * 0.88).cut()
+  }, [radius])
+
+  const sun = orbit(sky.sun.t)
+  const moon = orbit(sky.moon.t)
+  return (
+    <pixiContainer>
+      <pixiGraphics draw={drawSky} />
+      {[0, 1, 2].map((group) => <pixiGraphics key={group} ref={(g) => { stars.current[group] = g }} draw={drawStars(group)} alpha={sky.night} />)}
+      {sky.moon.alpha > 0 && <pixiGraphics draw={drawMoon} x={moon.x} y={moon.y} alpha={sky.moon.alpha} />}
+      {sky.sun.alpha > 0 && <pixiGraphics draw={drawSun} x={sun.x} y={sun.y} alpha={sky.sun.alpha} />}
+    </pixiContainer>
+  )
+}
+
 
 function Tile({ gx, gy, texture, layer = 0 }: { gx: number; gy: number; texture: Texture; layer?: number }) {
   const { x, y } = toScreen(gx, gy)

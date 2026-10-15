@@ -17,6 +17,7 @@ if (!source || !existsSync(source)) {
   process.exit(1)
 }
 const crops = 'Nature Crops Pack - Jan 2020/OBJ/'
+const buildings = 'LowPoly Farm Buildings/OBJ/'
 
 // 출력 이름 → 렌더 설정. 작물은 1~4단계를 같은 배율로(ref = 다 자란 모델).
 export const SPRITES = {
@@ -28,6 +29,11 @@ export const SPRITES = {
     [1, 2, 3, 4].map((stage) => [`${crop.toLowerCase()}_${stage}`, {
       model: `${crop}_${stage}`, base: `/src/${crops}`, ref: `${crop}_4`, fit: crop === 'Apple' ? 0.95 : 0.8,
     }]))),
+  // 건물은 2×2칸. 밤에 창문 불빛을 겹치려고 `_glow`(창문만 칠한 그림)를 같은 구도로 하나 더 굽는다.
+  ...Object.fromEntries((process.env.BUILDINGS ?? 'Barn').split(',').flatMap((building) => {
+    const spec = { model: building, base: `/src/${buildings}`, cols: 2, fit: 1.7 }
+    return [[building.toLowerCase(), spec], [`${building.toLowerCase()}_glow`, { ...spec, glow: { panes: ['Black'], frames: 'White', walls: ['LightRed', 'DarkRed'], roof: 'RoofBlack' } }]]
+  })),
 }
 
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.obj': 'text/plain', '.mtl': 'text/plain', '.png': 'image/png' }

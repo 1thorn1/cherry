@@ -143,26 +143,23 @@ export default function ParkPage() {
             <span> / {days.length}일</span>
           </p>
         </div>
-        <div className="overflow-hidden p-4 sm:p-5" style={{ background: 'var(--hay)' }}>
-          <div className="mx-auto max-w-3xl">
-            <Suspense fallback={<div className="aspect-[16/10] w-full" />}>
-              <FarmCanvas days={days} today={today} season={farm.season} selected={selectedDate} onSelect={setSelectedDate} />
-            </Suspense>
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--ink-muted)]">
-              <p aria-live="polite">{selectedDay
-                ? <><span className="font-medium text-[var(--ink)]">{Number(selectedDay.date.slice(5, 7))}월 {Number(selectedDay.date.slice(8, 10))}일</span> · {selectedDay.date > today ? '아직 오지 않은 날' : `${selectedDay.count}개 완료`}</>
-                : '칸을 누르면 그날 기록을 볼 수 있어요.'}</p>
-              <div className="flex items-center gap-1" aria-label="범례: 적음에서 많음까지">
-                <span>적음</span>
-                {/* 밭 타일 위에 그 단계 작물을 겹쳐 그린다 (배경 이미지 두 장) */}
-                {LEGEND.map((step) => <span key={step.label} role="img" aria-label={step.label} title={step.label} className="inline-block h-9 w-9 bg-no-repeat"
-                  style={{
-                    backgroundImage: [step.image && `url(/farm/q/${step.image}.png)`, 'url(/farm/q/tile_tilled.png)'].filter(Boolean).join(', '),
-                    backgroundSize: '44px 66px', backgroundPosition: 'center bottom -4px',
-                  }} />)}
-                <span>많음</span>
-              </div>
-            </div>
+        {/* 하늘이 카드 가장자리까지 차도록 캔버스는 여백 없이 꽉 채운다 */}
+        <Suspense fallback={<div className="aspect-[16/10] w-full" />}>
+          <FarmCanvas days={days} today={today} season={farm.season} selected={selectedDate} onSelect={setSelectedDate} />
+        </Suspense>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] px-4 py-3 text-[12px] text-[var(--ink-muted)] sm:px-5">
+          <p aria-live="polite">{selectedDay
+            ? <><span className="font-medium text-[var(--ink)]">{Number(selectedDay.date.slice(5, 7))}월 {Number(selectedDay.date.slice(8, 10))}일</span> · {selectedDay.date > today ? '아직 오지 않은 날' : `${selectedDay.count}개 완료`}</>
+            : '칸을 누르면 그날 기록을 볼 수 있어요.'}</p>
+          <div className="flex items-center gap-1" aria-label="범례: 적음에서 많음까지">
+            <span>적음</span>
+            {/* 밭 타일 위에 그 단계 작물을 겹쳐 그린다 (배경 이미지 두 장) */}
+            {LEGEND.map((step) => <span key={step.label} role="img" aria-label={step.label} title={step.label} className="inline-block h-9 w-9 bg-no-repeat"
+              style={{
+                backgroundImage: [step.image && `url(/farm/q/${step.image}.png)`, 'url(/farm/q/tile_tilled.png)'].filter(Boolean).join(', '),
+                backgroundSize: '44px 66px', backgroundPosition: 'center bottom -4px',
+              }} />)}
+            <span>많음</span>
           </div>
         </div>
       </Card>

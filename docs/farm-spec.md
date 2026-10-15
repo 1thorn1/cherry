@@ -363,7 +363,7 @@ SVG로는 목표 톤을 낼 수 없다. 프로토타입까지만 쓰고 실제 �
 | 팩 | 쓰는 것 | 상태 |
 |---|---|---|
 | [Nature Crops Pack](https://quaternius.com) | 베리 덤불 1~4단계 | 사용 중 |
-| [LowPoly Farm Buildings](https://quaternius.itch.io/lowpoly-farm-buildings) | 헛간·울타리·장식 | 아직 렌더 전 |
+| [LowPoly Farm Buildings](https://quaternius.com/packs/farmbuildings.html) | 헛간(`barn`) + 밤 창문 불빛(`barn_glow`) | 사용 중 |
 
 - **CC0** — 상업적 사용 가능, 출처 표기 불필요
 - 바닥 타일(잔디·맨흙·갈아둔 밭)은 팩에 없어서 렌더 씬에서 같은 톤으로 직접 만든다
@@ -378,6 +378,15 @@ node scripts/farm-render/render.mjs <Quaternius 압축 푼 폴더>
 ```
 
 원본 모델은 레포에 넣지 않고, 결과 PNG만 `public/farm/q/`에 커밋한다.
+
+### 하늘과 시간대
+
+농장 하늘은 **실제 시각**을 따라간다 (`src/lib/farmSky.ts`, 1분마다 갱신).
+새벽 → 낮 → 노을 → 밤 키프레임 사이를 섞어서 하늘색과 농장 조명색을 정하고, 해·달이 하늘을 가로지른다.
+밤에는 별이 반짝이고 헛간 창문에 불이 켜진다. 창문 불빛은 렌더 스크립트가 따로 구운 겹침 그림(`_glow`)이고,
+조명에 같이 어두워지지 않도록 조명 레이어 바깥에 올린다.
+
+`/park?hour=19.5`처럼 주소에 시각을 붙이면 그 시각으로 고정된다 (낮에 밤 화면 확인용).
 
 ### 교체가 쉬우려면
 
