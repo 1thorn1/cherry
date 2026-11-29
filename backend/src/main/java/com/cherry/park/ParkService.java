@@ -16,10 +16,7 @@ import java.time.LocalDate;
 @RequiredArgsConstructor
 public class ParkService {
 
-    // 스펙(A-8)에 정확한 숫자가 없어 임시로 정한 값. 실사용하며 조정할 것.
-    private static final int BASE_PER_COMPLETION = 2;
-    // 반복 항목은 "매일 오는 손님이라 신규 방문객이 적다"는 세계관으로 적립을 낮게 (A-6-7 부작용 방어).
-    private static final int ROUTINE_BASE_PER_COMPLETION = 1;
+    // 할 일 1건 기본값(일반 2 · 반복 1)과 숙성·곡선 배율은 RewardRules에 있다 (스펙 A-8).
     private static final double POPULATION_BONUS_RATE = 0.01; // 인구 100당 +100%
     private static final int DAILY_POINT_CAP = 100;
     private static final int MILESTONE_BONUS = 50;
@@ -32,7 +29,8 @@ public class ParkService {
     private final UserRepository userRepository;
 
     @Transactional
-    public void awardForTaskCompletion(Long userId, Long taskId, LocalDate date, boolean isRoutine) {
+    // ripeness: 숙성 배율 (RewardRules.ripeness). 몇 번째 적립인지는 그날 통계(completedCount)로 센다.
+    public void awardForTaskCompletion(Long userId, Long taskId, LocalDate date, boolean isRoutine, double ripeness) {
         if (pointLedgerRepository.existsByUserIdAndRefTypeAndRefId(userId, "TASK", taskId)) return;
 
         DailyStat stat = dailyStatRepository.findByUserIdAndStatDate(userId, date)
@@ -40,9 +38,9 @@ public class ParkService {
         User user = userRepository.findById(userId).orElseThrow();
 
         int newCompletedCount = stat.getCompletedCount() + 1;
-        int newPointBasis = stat.getPointBasis() + (isRoutine ? ROUTINE_BASE_PER_COMPLETION : BASE_PER_COMPLETION);
+        int newPointBasis = stat.getPointBasis() + RewardRules.basisFor(isRoutine, ripeness, newCompletedCount);
         double populationBonus = user.getPopulation() * POPULATION_BONUS_RATE;
-        int rawPoints = (int) Math.floor(newPointBasis * (1 + populationBonus));
+        int rawPoints = RewardRules.pointsFor(newPointBasis, populationBonus);
         int newPoints = Math.min(rawPoints, DAILY_POINT_CAP);
 
         int delta = newPoints - stat.getPointsEarned();

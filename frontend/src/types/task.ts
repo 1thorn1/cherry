@@ -13,6 +13,7 @@ export interface Task {
   notify_offset_min: number | null
   memo: string | null
   sort_order: number
+  created_at?: string | null // 없으면(방금 만든 낙관적 항목) "지금 막 적음"으로 본다 — 보상 숙성 계산용
 }
 
 export interface TodayResponse {
