@@ -1,5 +1,5 @@
 import { request } from './client'
-import type { Milestone, NoteKind, Project, ProjectDetail, ProjectOverview, TimelineEntry } from '../types/project'
+import type { Attachment, Milestone, MilestonePage, NoteKind, Project, ProjectDetail, ProjectOverview, TimelineEntry } from '../types/project'
 
 export function getProjects() {
   return request<Project[]>('/api/projects')
@@ -125,4 +125,33 @@ export function updateNote(projectId: number, noteId: number, body: string | nul
 
 export function deleteNote(projectId: number, noteId: number) {
   return request<void>(`/api/projects/${projectId}/notes/${noteId}`, { method: 'DELETE' })
+}
+
+// ── 구간 문서 · 첨부 파일 ──
+export function getMilestonePage(projectId: number, milestoneId: number) {
+  return request<MilestonePage>(`/api/projects/${projectId}/milestones/${milestoneId}/page`)
+}
+
+// 자동 저장 — 문서 전체(마크다운)를 덮어쓴다
+export function saveMilestonePage(projectId: number, milestoneId: number, body: string) {
+  return request<MilestonePage>(`/api/projects/${projectId}/milestones/${milestoneId}/page`, {
+    method: 'PUT',
+    body: JSON.stringify({ body }),
+  })
+}
+
+// 파일은 FormData로 보낸다. headers를 비워야 브라우저가 multipart 경계(boundary)를 붙인 Content-Type을 직접 넣는다
+export function uploadAttachment(projectId: number, milestoneId: number, file: File) {
+  const formData = new FormData()
+  formData.append('file', file)
+  return request<Attachment>(`/api/projects/${projectId}/milestones/${milestoneId}/attachments`, {
+    method: 'POST',
+    body: formData,
+    headers: {},
+    signal: AbortSignal.timeout(120_000), // 20MB는 기본 15초 제한으로 부족할 수 있다
+  })
+}
+
+export function deleteAttachment(attachmentId: number) {
+  return request<void>(`/api/attachments/${attachmentId}`, { method: 'DELETE' })
 }

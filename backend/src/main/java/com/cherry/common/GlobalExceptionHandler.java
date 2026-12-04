@@ -34,6 +34,12 @@ public class GlobalExceptionHandler {
                 .body(new ErrorResponse("MILESTONE_NOT_FOUND", e.getMessage()));
     }
 
+    @ExceptionHandler(AttachmentNotFoundException.class)
+    public ResponseEntity<ErrorResponse> handleAttachmentNotFound(AttachmentNotFoundException e) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(new ErrorResponse("ATTACHMENT_NOT_FOUND", e.getMessage()));
+    }
+
     @ExceptionHandler(NoteNotFoundException.class)
     public ResponseEntity<ErrorResponse> handleNoteNotFound(NoteNotFoundException e) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
@@ -139,7 +145,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ErrorResponse> handleMaxUploadSize(MaxUploadSizeExceededException e) {
         return ResponseEntity.badRequest()
-                .body(new ErrorResponse("INVALID_REQUEST", "파일 용량은 5MB를 넘을 수 없습니다"));
+                .body(new ErrorResponse("INVALID_REQUEST", "파일은 20MB까지 올릴 수 있어요 (프로필 사진은 5MB)"));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

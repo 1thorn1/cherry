@@ -1,12 +1,16 @@
 import Collapse from '../components/Collapse'
 import { COMPLETION_CHANGED } from '../lib/offlineCompletion'
-import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Suspense, lazy, useEffect, useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { Milestone, NoteKind, ProjectDetail, TimelineEntry } from '../types/project'
 import { addMilestone, addNote, completeMilestoneNow, deleteNote, deleteProject, getProject, getTimeline, renameMilestone, scheduleMilestoneToday, uncompleteMilestoneNow, unscheduleMilestoneToday, updateNote, updateMilestoneProgress, updateProjectShared } from '../api/projects'
 import { getChallengeProjectLinks } from '../api/challenges'
 import MilestoneTrack from '../components/MilestoneTrack'
 import MilestoneChipGrid from '../components/MilestoneChipGrid'
+import SidePeek from '../components/SidePeek'
+import ErrorBoundary from '../components/ErrorBoundary'
+// 구간 문서 편집기(TipTap)는 커서, 처음 문서를 열 때만 받는다
+const MilestoneDocument = lazy(() => import('../components/MilestoneDocument'))
 import NoteEntry from '../components/NoteEntry'
 import AutoGrowTextarea from '../components/AutoGrowTextarea'
 import { IconArrowRight, IconCheck, IconPlant2, IconPlus } from '@tabler/icons-react'
@@ -47,9 +51,10 @@ export default function ProjectDetailPage() {
   const [sendingId, setSendingId] = useState<number | null>(null)
   const [completingId, setCompletingId] = useState<number | null>(null)
   const [deleting, setDeleting] = useState(false)
-  const [savingNoteId, setSavingNoteId] = useState<number | null>(null)
   const [progressingId, setProgressingId] = useState<number | null>(null)
   const [renamingId, setRenamingId] = useState<number | null>(null)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [shownPeekId, setShownPeekId] = useState<number | null>(null)
 
   async function loadDetail() {
     try {
@@ -121,18 +126,7 @@ export default function ProjectDetailPage() {
     }
   }
 
-  async function handleAddMilestoneNote(milestoneId: number, body: string, noteDate?: string) {
-    if (savingNoteId) return
-    setSavingNoteId(milestoneId)
-    try {
-      await addNote(projectId, 'NOTE', body, null, milestoneId, noteDate)
-      await loadTimeline()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : '기록하지 못했습니다')
-    } finally {
-      setSavingNoteId(null)
-    }
-  }
+
 
   async function handleToggleShared() {
     if (!detail || sharingToggle) return
@@ -267,14 +261,17 @@ export default function ProjectDetailPage() {
     [],
   )
 
-  // 완료 여부는 칩 자체(체크박스 + "완료됨" 문구)에서 이미 보여주므로, 마일스톤 패널의
-  // 메모 목록엔 자동 완료 기록(AUTO_LOG)까지 또 띄우지 않고 사용자가 직접 남긴 메모만 둔다.
-  const notesByMilestone = new Map<number, TimelineEntry[]>()
-  for (const entry of timeline) {
-    if (entry.milestone_id === null || entry.kind === 'AUTO_LOG') continue
-    const list = notesByMilestone.get(entry.milestone_id) ?? []
-    list.push(entry)
-    notesByMilestone.set(entry.milestone_id, list)
+  // 오른쪽 사이드 피크로 연 구간 문서. 주소의 ?m=구간번호로 들고 있어서 새로고침·뒤로 가기에도 그대로다.
+  // 닫힐 때는 미끄러져 나가는 동안 내용이 남아 있어야 해서, 다 닫힌 뒤(onClosed)에야 내용을 치운다.
+  const peekParam = Number(searchParams.get('m'))
+  const peekId = Number.isFinite(peekParam) && peekParam > 0 ? peekParam : null
+  if (peekId !== null && peekId !== shownPeekId) setShownPeekId(peekId)
+  const peekMilestone = detail?.milestones.find((m) => m.id === (peekId ?? shownPeekId)) ?? null
+  function openPeek(m: Milestone) {
+    setSearchParams((prev) => { const next = new URLSearchParams(prev); next.set('m', String(m.id)); return next })
+  }
+  function closePeek() {
+    setSearchParams((prev) => { const next = new URLSearchParams(prev); next.delete('m'); return next })
   }
 
   if (!detail) {
@@ -346,7 +343,7 @@ export default function ProjectDetailPage() {
       {tab === 'progress' && (
         <Card className="p-4 sm:p-5">
           <h2 className="text-[16px] font-semibold text-[var(--ink)]">프로젝트 항목</h2>
-          <p className="mb-4 mt-1 text-[13px] text-[var(--ink-muted)]">항목을 눌러 메모를 확인하거나 수정할 수 있어요.</p>
+          <p className="mb-4 mt-1 text-[13px] text-[var(--ink-muted)]">항목을 누르면 오른쪽에 그 구간 문서가 열려요.</p>
           {detail.milestones.length > 0 && <MilestoneTrack milestones={detail.milestones} />}
           {detail.project.type === 'FREE' && (
             <div className="mt-3 flex gap-2">
@@ -375,18 +372,13 @@ export default function ProjectDetailPage() {
           <div className="mt-4">
             <MilestoneChipGrid
               milestones={detail.milestones}
-              notesByMilestone={notesByMilestone}
+              selectedId={peekId}
+              onSelect={openPeek}
               onComplete={handleCompleteMilestone}
               onUncomplete={handleUncompleteMilestone}
               onSendToday={handleSendToday}
-              onRename={handleRenameMilestone}
-              renamingId={renamingId}
-              onAddNote={handleAddMilestoneNote}
-              onUpdateNote={handleUpdateNote}
-              onDeleteNote={handleDeleteNote}
               completingId={completingId}
               sendingId={sendingId}
-              savingNoteId={savingNoteId}
               groupByStatus={detail.project.type === 'FREE'}
               onChangeProgress={handleChangeProgress}
               progressingId={progressingId}
@@ -479,6 +471,19 @@ export default function ProjectDetailPage() {
         </Card>
       </aside>
       </div>
+      <SidePeek open={peekId !== null} onClose={closePeek} onClosed={() => setShownPeekId(null)} label={peekMilestone ? `${peekMilestone.title} 문서` : '구간 문서'}>
+        {peekMilestone && (
+          <ErrorBoundary compact>
+          <Suspense fallback={<p className="px-12 text-[13px] text-[var(--ink-muted)]">편집기를 불러오는 중...</p>}>
+            <MilestoneDocument key={peekMilestone.id} projectId={projectId} milestone={peekMilestone}
+              busy={completingId !== null || sendingId !== null}
+              onRename={(title) => handleRenameMilestone(peekMilestone.id, title)}
+              onToggleComplete={() => (peekMilestone.completed ? handleUncompleteMilestone(peekMilestone) : handleCompleteMilestone(peekMilestone))}
+              onSendToday={() => handleSendToday(peekMilestone)} />
+          </Suspense>
+          </ErrorBoundary>
+        )}
+      </SidePeek>
     </div>
   )
 }

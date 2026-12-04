@@ -27,8 +27,9 @@ spring:
 
   servlet:
     multipart:
-      max-file-size: 5MB
-      max-request-size: 5MB
+      # 구간 문서 첨부 파일이 20MB까지 (프로필 사진 5MB는 UserService가 따로 확인)
+      max-file-size: 20MB
+      max-request-size: 21MB
 
   security:
     oauth2:
@@ -46,6 +47,8 @@ vapid:
 
 app:
   upload-dir: ${UPLOAD_DIR:uploads}
+  # 첨부 파일은 공개 폴더(uploads, /api/uploads/**)와 분리 — 주인 확인 후에만 내려준다
+  attachment-dir: ${ATTACHMENT_DIR:attachments}
 
 server:
   port: 8080

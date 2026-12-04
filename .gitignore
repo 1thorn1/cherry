@@ -4,6 +4,7 @@ backend/.gradle/
 *.class
 *.jar
 backend/uploads/
+backend/attachments/
 
 # Node
 frontend/node_modules/
