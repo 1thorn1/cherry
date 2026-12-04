@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import ErrorBoundary from './components/ErrorBoundary'
 import {
   IconCalendar,
   IconFolder,
@@ -150,7 +151,8 @@ export default function Layout() {
         </header>
 
         <OfflineStatus />
-        <Outlet />
+        {/* 페이지에서 오류가 나도 사이드바·탭 바는 남게 한다. 다른 화면으로 가면 새로 시작(key) */}
+        <ErrorBoundary key={location.pathname}><Outlet /></ErrorBoundary>
       </div>
 
       {drawerOpen && (

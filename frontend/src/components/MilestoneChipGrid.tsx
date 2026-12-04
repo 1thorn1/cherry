@@ -1,8 +1,6 @@
 import { useState, type MouseEvent } from 'react'
 import { IconCheck, IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp } from '@tabler/icons-react'
-import type { Milestone, TimelineEntry } from '../types/project'
-import AutoGrowTextarea from './AutoGrowTextarea'
-import NoteEntry from './NoteEntry'
+import type { Milestone } from '../types/project'
 import Collapse from './Collapse'
 
 const ROW_SIZE = 5
@@ -16,230 +14,43 @@ function parseWeekGroup(title: string): number | null {
   return match ? Number(match[1]) : null
 }
 
-// 마일스톤 하나의 상세(제목 수정, 오늘 일정 추가, 메모) — 칩을 누른 자리 바로
-// 아래에 끼워 넣는다. 여러 개를 동시에 열어둘 수 있어야 해서(다른 칩을 눌러도
-// 먼저 연 게 안 닫힘) draft·제목수정 같은 입력 상태는 이 컴포넌트 안에 따로
-// 둔다 — 하나로 공유하면 두 번째 걸 열 때 첫 번째가 쓰던 초안이 섞인다.
-function MilestoneDetail({
-  milestone,
-  notes,
-  onAddNote,
-  onUpdateNote,
-  onDeleteNote,
-  onSendToday,
-  onRename,
-  onClose,
-  renamingId,
-  sendingId,
-  savingNoteId,
-}: {
-  milestone: Milestone
-  notes: TimelineEntry[]
-  onAddNote: (milestoneId: number, body: string, noteDate?: string) => Promise<void>
-  onUpdateNote: (noteId: number, body: string | null, url: string | null) => Promise<void>
-  onDeleteNote: (noteId: number) => Promise<void>
-  onSendToday: (m: Milestone) => void
-  onRename: (milestoneId: number, title: string) => Promise<void>
-  onClose: () => void
-  renamingId: number | null
-  sendingId: number | null
-  savingNoteId: number | null
-}) {
-  const [draft, setDraft] = useState('')
-  const [editingTitle, setEditingTitle] = useState(false)
-  const [titleDraft, setTitleDraft] = useState(milestone.title)
-  const [noteSort, setNoteSort] = useState<'newest' | 'oldest'>('newest')
-
-  const sortedNotes = noteSort === 'oldest' ? [...notes].reverse() : notes
-
-  function startEditTitle() {
-    setTitleDraft(milestone.title)
-    setEditingTitle(true)
-  }
-
-  async function handleSaveTitle() {
-    if (renamingId) return
-    const trimmed = titleDraft.trim()
-    if (!trimmed) return
-    await onRename(milestone.id, trimmed)
-    setEditingTitle(false)
-  }
-
-  async function handleSubmitNote() {
-    if (!draft.trim() || savingNoteId === milestone.id) return
-    await onAddNote(milestone.id, draft.trim())
-    setDraft('')
-  }
-
-  return (
-    <div className="mt-3 rounded-2xl border border-[var(--line)] bg-[var(--surface-sunken)] p-4">
-      <div className="mb-2 flex items-center justify-between gap-2">
-        {editingTitle ? (
-          <div className="flex flex-1 items-center gap-1.5">
-            <input
-              value={titleDraft}
-              onChange={(e) => setTitleDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  handleSaveTitle()
-                }
-              }}
-              autoFocus
-              placeholder="예: 1강 - 미분 기초"
-              className="flex-1 rounded-lg border border-[var(--line)] px-2 py-1 text-sm outline-none focus:border-[var(--line-strong)]"
-            />
-            <button
-              onClick={handleSaveTitle}
-              disabled={renamingId === milestone.id}
-              className="text-xs font-medium disabled:opacity-50"
-              style={{ color: 'var(--sprout)' }}
-            >
-              저장
-            </button>
-            <button onClick={() => setEditingTitle(false)} className="text-xs text-[var(--ink-muted)]">취소</button>
-          </div>
-        ) : (
-          <div className="flex flex-1 items-center gap-1.5">
-            <p className="text-sm font-medium">{milestone.title}</p>
-            <button onClick={startEditTitle} className="text-[11px] text-[var(--ink-faint)] hover:text-[var(--ink-muted)]">
-              수정
-            </button>
-          </div>
-        )}
-        <button onClick={onClose} className="text-xs text-[var(--ink-faint)]">닫기</button>
-      </div>
-
-      {!milestone.completed ? (
-        <button
-          onClick={() => onSendToday(milestone)}
-          disabled={sendingId === milestone.id}
-          className={`mb-3 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium disabled:opacity-50 ${
-            milestone.scheduled_today ? 'bg-[var(--surface-sunken)] text-[var(--ink-muted)]' : 'bg-[var(--surface-sunken)] text-[var(--ink-muted)]'
-          }`}
-          style={milestone.scheduled_today ? { color: 'var(--sprout)', background: 'var(--sprout-soft)' } : undefined}
-        >
-          {milestone.scheduled_today ? '오늘 일정에서 빼기' : '오늘 일정에 추가'}
-        </button>
-      ) : (
-        <p className="mb-3 text-xs text-[var(--ink-muted)]">
-          완료됨{milestone.completed_at ? ` · ${milestone.completed_at.slice(0, 10)}` : ''}
-        </p>
-      )}
-
-      <div className="mb-2">
-        <AutoGrowTextarea
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return
-            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-              e.preventDefault()
-              handleSubmitNote()
-            }
-          }}
-          placeholder="이 구간 메모 (마크다운 지원)"
-          rows={3}
-          className="mb-1.5 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm outline-none transition-shadow focus:border-[var(--sprout)] focus:ring-2 focus:ring-[var(--sprout-soft)]"
-        />
-        <div className="flex items-center justify-between">
-          <span className="text-[10px] text-[var(--ink-faint)]">⌘/Ctrl + Enter로 저장</span>
-          <button
-            onClick={handleSubmitNote}
-            disabled={savingNoteId === milestone.id}
-            className="rounded-lg border border-[var(--line)] px-3 py-1 text-xs font-medium text-[var(--ink-muted)] disabled:opacity-50"
-          >
-            {savingNoteId === milestone.id ? '저장 중...' : '기록'}
-          </button>
-        </div>
-      </div>
-
-      {sortedNotes.length > 0 && (
-        <>
-          {sortedNotes.length > 1 && (
-            <div className="mb-1.5 flex justify-end">
-              <button
-                onClick={() => setNoteSort((s) => (s === 'newest' ? 'oldest' : 'newest'))}
-                className="text-[10px] text-[var(--ink-muted)] hover:text-[var(--ink)]"
-              >
-                {noteSort === 'newest' ? '최신순' : '오래된순'}
-              </button>
-            </div>
-          )}
-          <ul className="space-y-3">
-            {sortedNotes.map((entry) => (
-              <li key={`${entry.kind}-${entry.ref_id}`} className="rounded-lg bg-[var(--surface-sunken)] px-3 py-2">
-                <NoteEntry entry={entry} onUpdate={onUpdateNote} onDelete={onDeleteNote} hideKindLabel showDate />
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </div>
-  )
-}
-
+// 칩(날짜·회차·항목)을 누르면 그 구간 문서가 오른쪽 사이드 피크로 열린다 (노션처럼). 예전엔 칩 아래에
+// 메모 패널을 펼쳤는데, 구간마다 길게 쓰는 문서로 바뀌면서 패널은 없앴다 (2026-12-04).
+// 완료/취소는 여전히 칩 왼쪽 위 작은 체크로만 — 문서를 열려다 완료가 바뀌면 안 된다.
 export default function MilestoneChipGrid({
   milestones,
-  notesByMilestone,
+  selectedId,
+  onSelect,
   onComplete,
   onUncomplete,
   onSendToday,
-  onRename,
-  renamingId,
-  onAddNote,
-  onUpdateNote,
-  onDeleteNote,
   completingId,
   sendingId,
-  savingNoteId,
   groupByWeek,
   groupByStatus,
   onChangeProgress,
   progressingId,
 }: {
   milestones: Milestone[]
-  notesByMilestone: Map<number, TimelineEntry[]>
+  selectedId: number | null
+  onSelect: (m: Milestone) => void
   onComplete: (m: Milestone) => void
   onUncomplete: (m: Milestone) => void
   onSendToday: (m: Milestone) => void
-  onRename: (milestoneId: number, title: string) => Promise<void>
-  renamingId: number | null
-  onAddNote: (milestoneId: number, body: string, noteDate?: string) => Promise<void>
-  onUpdateNote: (noteId: number, body: string | null, url: string | null) => Promise<void>
-  onDeleteNote: (noteId: number) => Promise<void>
   completingId: number | null
   sendingId: number | null
-  savingNoteId: number | null
   // 시험형처럼 날짜 단위로 쪼개져 개수가 많은 마일스톤을 주 단위 아코디언으로 묶어 보여준다.
   groupByWeek?: boolean
   groupByStatus?: boolean
   onChangeProgress?: (m: Milestone, inProgress: boolean) => void
   progressingId?: number | null
 }) {
-  // 칩을 누른 자리 바로 아래에 상세를 끼워 넣고, 여러 개를 동시에 열어둘 수
-  // 있어야 한다는 요청(2026-09-29)으로 단일 선택(expandedId)에서 Set으로 바꿨다 —
-  // 다른 칩을 눌러도 먼저 열어둔 게 안 닫힌다.
-  const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set())
   const [page, setPage] = useState(0)
   const [pageByWeek, setPageByWeek] = useState<Record<number, number>>({})
   const [openWeeks, setOpenWeeks] = useState<Set<number>>(() => new Set([1]))
 
   if (milestones.length === 0 && !groupByStatus) {
     return <p className="py-4 text-center text-xs text-[var(--ink-muted)]">마일스톤이 없어요</p>
-  }
-
-  // 칩을 누르면 내용(메모·완료 여부)만 보여주고, 완료/취소는 칩 왼쪽 위의 작은 체크
-  // 버튼으로만 일어난다 — 둘을 같은 클릭에 묶어놨더니 "내용만 보려 했는데 취소돼버린다"는
-  // 문제가 있었다.
-  function toggleExpanded(id: number) {
-    setExpandedIds((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
   }
 
   function toggleWeek(week: number) {
@@ -256,29 +67,6 @@ export default function MilestoneChipGrid({
     if (completingId) return
     if (m.completed) onUncomplete(m)
     else onComplete(m)
-  }
-
-  // 열려 있는 마일스톤들의 상세 패널 — 그 칩들이 속한 캐러셀 바로 아래(같은 스코프
-  // 안)에서만 그린다. 여러 주차에 걸쳐 열어도 각자 자기 주차 아코디언 밑에 뜬다.
-  function renderOpenDetails(items: Milestone[]) {
-    return items
-      .map((m) => (
-        <Collapse key={m.id} open={expandedIds.has(m.id)}>
-        <MilestoneDetail
-          milestone={m}
-          notes={notesByMilestone.get(m.id) ?? []}
-          onAddNote={onAddNote}
-          onUpdateNote={onUpdateNote}
-          onDeleteNote={onDeleteNote}
-          onSendToday={onSendToday}
-          onRename={onRename}
-          onClose={() => toggleExpanded(m.id)}
-          renamingId={renamingId}
-          sendingId={sendingId}
-          savingNoteId={savingNoteId}
-        />
-        </Collapse>
-      ))
   }
 
   // 옆으로 넘기는 칩 캐러셀 — 평평한 칩 그리드(진도형·자유형)와 주 단위 아코디언
@@ -316,24 +104,25 @@ export default function MilestoneChipGrid({
                   {items.slice(pageIndex * ROW_SIZE, pageIndex * ROW_SIZE + ROW_SIZE).map((m) => (
                     <div
                       key={m.id}
-                      onClick={() => toggleExpanded(m.id)}
+                      onClick={() => onSelect(m)}
                       role="button"
                       tabIndex={0}
+                      aria-label={`${m.title} 문서 열기`}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault()
-                          toggleExpanded(m.id)
+                          onSelect(m)
                         }
                       }}
                       className="relative flex min-h-24 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-[var(--line)] px-1.5 pb-3 pt-7 text-center transition-colors hover:border-[var(--line-strong)]"
                       style={{
                         // 완료 여부는 채우기 색으로만 표시한다(테두리색으로 구분하지 않는다) — 완료
                         // 안 됐다고 흰 배경에 옅은 테두리만 두면 눈에 잘 안 띄어서, 명확한 회색
-                        // 채우기를 기본값으로 준다. 선택(패널 열림) 표시만 링(box-shadow)으로 얹는다.
+                        // 채우기를 기본값으로 준다. 선택(문서 열림) 표시만 링(box-shadow)으로 얹는다.
                         // inset을 써서 칩 박스 안쪽으로만 그린다 — 바깥쪽 링은 페이지 캐러셀의
                         // overflow-hidden에 가장자리 칩(첫/끝 칸)의 테두리가 잘려 보이는 문제가 있었다.
                         background: m.completed ? 'var(--sprout-soft)' : 'var(--surface-sunken)',
-                        boxShadow: expandedIds.has(m.id) ? 'inset 0 0 0 2px var(--sprout)' : 'none',
+                        boxShadow: selectedId === m.id ? 'inset 0 0 0 2px var(--sprout)' : 'none',
                       }}
                     >
                       <button
@@ -417,7 +206,7 @@ export default function MilestoneChipGrid({
             ) : (
               <div className="space-y-2">
                 {section.items.map((m) => (
-                  <div key={m.id} className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">
+                  <div key={m.id} className="rounded-xl border bg-[var(--surface)] p-3" style={{ borderColor: selectedId === m.id ? 'var(--sprout)' : 'var(--line)' }}>
                     <div className="flex items-start gap-3">
                       <button
                         onClick={(e) => handleToggleComplete(e, m)}
@@ -428,13 +217,11 @@ export default function MilestoneChipGrid({
                         style={m.completed ? { background: 'var(--sprout)', borderColor: 'var(--sprout)', color: 'white' } : undefined}
                       >{m.completed && <IconCheck size={13} stroke={2.5} />}</button>
                       <div className="min-w-0 flex-1">
-                        <button onClick={() => toggleExpanded(m.id)} aria-expanded={expandedIds.has(m.id)} className="flex w-full items-start justify-between gap-2 text-left">
-                          <span className={`break-words text-[14px] font-medium ${m.completed ? 'text-[var(--ink-muted)] line-through' : 'text-[var(--ink)]'}`}>{m.title}</span>
-                          <IconChevronDown size={16} className={`mt-0.5 flex-none text-[var(--ink-muted)] transition-transform ${expandedIds.has(m.id) ? 'rotate-180' : ''}`} />
+                        <button onClick={() => onSelect(m)} aria-label={`${m.title} 문서 열기`} className="flex w-full items-start gap-2 text-left">
+                          <span className={`break-words text-[14px] font-medium hover:underline ${m.completed ? 'text-[var(--ink-muted)] line-through' : 'text-[var(--ink)]'}`}>{m.title}</span>
                         </button>
                         <div className="mt-2 flex flex-wrap items-center gap-2">
                           {m.scheduled_today && !m.completed && <span className="rounded-md bg-[var(--wood-soft)] px-2 py-0.5 text-[11px] text-[var(--wood)]">오늘 할 일</span>}
-                          {(notesByMilestone.get(m.id)?.length ?? 0) > 0 && <span className="text-[11px] text-[var(--ink-muted)]">기록 {notesByMilestone.get(m.id)?.length}개</span>}
                           {!m.completed && <button
                             onClick={() => onChangeProgress?.(m, !m.started_at)}
                             disabled={progressingId != null || completingId !== null}
@@ -445,7 +232,6 @@ export default function MilestoneChipGrid({
                         </div>
                       </div>
                     </div>
-                    {renderOpenDetails([m])}
                   </div>
                 ))}
               </div>
@@ -461,7 +247,6 @@ export default function MilestoneChipGrid({
       {!groupByWeek && (
         <>
           {renderCarousel(milestones, page, (updater) => setPage(updater), false)}
-          {renderOpenDetails(milestones)}
         </>
       )}
 
@@ -492,7 +277,6 @@ export default function MilestoneChipGrid({
                       (updater) => setPageByWeek((prev) => ({ ...prev, [week]: updater(prev[week] ?? 0) })),
                       true,
                     )}
-                    {renderOpenDetails(items)}
                   </div>
                 </Collapse>
               </div>

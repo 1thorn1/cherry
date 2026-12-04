@@ -39,6 +39,10 @@ public class UserService {
         if (file == null || file.isEmpty()) {
             throw new InvalidFileException("파일을 선택해주세요");
         }
+        // 업로드 상한을 첨부 파일용 20MB로 올렸으니 프로필 사진은 여기서 5MB로 따로 막는다
+        if (file.getSize() > 5L * 1024 * 1024) {
+            throw new InvalidFileException("프로필 사진은 5MB까지 올릴 수 있어요");
+        }
         String contentType = file.getContentType();
         if (contentType == null || !ALLOWED_CONTENT_TYPES.contains(contentType)) {
             throw new InvalidFileException("이미지 파일(PNG, JPEG, WEBP, GIF)만 올릴 수 있습니다");

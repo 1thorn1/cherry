@@ -59,3 +59,26 @@ export interface ProjectOverview {
   overlap_warning: string | null
   others: OtherProject[]
 }
+
+// 구간(마일스톤) 문서에 붙인 파일. url은 로그인한 주인만 열 수 있다.
+export interface Attachment {
+  id: number
+  name: string
+  content_type: string
+  size: number
+  url: string
+  image: boolean
+  created_at: string
+}
+
+// 구간 문서 한 장 — 노션처럼 길게 쓰는 마크다운 본문 + 첨부 파일
+export interface MilestonePage {
+  project_id: number
+  project_name: string
+  milestone_id: number
+  title: string
+  completed: boolean
+  body: string | null
+  updated_at: string | null
+  attachments: Attachment[]
+}

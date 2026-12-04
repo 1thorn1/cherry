@@ -36,6 +36,11 @@ export default defineConfig({
       },
     }),
   ],
+  // 구간 문서 편집기(TipTap)는 문서를 처음 열 때 늦게 불러온다(lazy). 개발 서버가 그제야 라이브러리를 새로
+  // 묶으면(re-optimize) 열려 있던 탭이 옛 파일을 찾다 실패해 화면이 비었다 — 서버를 켤 때 미리 묶어 둔다.
+  optimizeDeps: {
+    include: ['@tiptap/react', '@tiptap/starter-kit', '@tiptap/markdown', '@tiptap/extension-image', '@tiptap/extension-list', '@tiptap/extensions'],
+  },
   server: {
     proxy: {
       '/api': {
