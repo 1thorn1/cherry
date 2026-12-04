@@ -22,6 +22,7 @@ export default function ProjectsPage() {
   const [mode, setMode] = useState<Mode>('FREE')
   const [totalUnits, setTotalUnits] = useState('')
   const [examDate, setExamDate] = useState('')
+  const [completionMessage, setCompletionMessage] = useState('') // 다 끝냈을 때 진행 카드에 뜰 한마디 (선택)
   const [milestoneTitles, setMilestoneTitles] = useState<string[]>([])
   const [milestoneDraft, setMilestoneDraft] = useState('')
   const [saving, setSaving] = useState(false)
@@ -98,6 +99,7 @@ export default function ProjectsPage() {
     setSaving(true)
     try {
       const input: CreateProjectInput = { name: trimmed }
+      if (completionMessage.trim()) input.completion_message = completionMessage.trim()
       if (mode === 'PROGRESS') {
         input.type = 'PROGRESS'
         input.total_units = Number(totalUnits)
@@ -111,6 +113,7 @@ export default function ProjectsPage() {
       setName('')
       setTotalUnits('')
       setExamDate('')
+      setCompletionMessage('')
       setMilestoneTitles([])
       setMilestoneDraft('')
       setMode('FREE')
@@ -229,6 +232,19 @@ export default function ProjectsPage() {
               <p className="mt-1.5 text-[11px] text-[var(--ink-muted)]">비워두면 마일스톤 없이 생성돼요. 나중에 프로젝트 화면에서 추가할 수 있어요.</p>
             </div>
           </Collapse>
+
+          {/* 모든 구간을 끝내면 진행 카드의 체리 주스 잔 옆에 크게 뜬다. 비워 두면 "다 마셨어요" */}
+          <label className="mb-3 block">
+            <span className="mb-1.5 block text-[13px] font-medium text-[var(--ink)]">다 끝냈을 때 한마디 <span className="font-normal text-[var(--ink-muted)]">(선택)</span></span>
+            <input
+              value={completionMessage}
+              onChange={(e) => setCompletionMessage(e.target.value)}
+              maxLength={40}
+              placeholder="다 마셨어요"
+              className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-2.5 text-[15px] text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)] focus:border-[var(--line-strong)] focus:ring-2 focus:ring-[var(--wood-soft)]"
+            />
+            <span className="mt-1.5 block text-[11px] text-[var(--ink-muted)]">모든 구간을 끝내면 진행 현황에 크게 떠요. 예: 합격 축하해, 나 자신!</span>
+          </label>
 
           <PrimaryButton type="submit" disabled={saving} className="btn-3d w-full">
             {saving ? '만드는 중…' : '프로젝트 만들기'}

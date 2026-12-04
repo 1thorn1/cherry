@@ -19,11 +19,20 @@ export interface CreateProjectInput {
   total_units?: number
   exam_date?: string
   milestone_titles?: string[]
+  completion_message?: string
 }
 
 export function createProject(input: CreateProjectInput) {
   return request<Project>('/api/projects', {
     method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+// 프로젝트 수정: 이름 + 다 끝냈을 때 한마디 (빈 문자열이면 기본 문구 "다 마셨어요")
+export function updateProject(id: number, input: { name: string; completion_message: string }) {
+  return request<Project>(`/api/projects/${id}`, {
+    method: 'PATCH',
     body: JSON.stringify(input),
   })
 }

@@ -53,6 +53,10 @@ public class Project {
     @Column(nullable = false)
     private boolean starred = false;
 
+    // 모든 구간을 끝냈을 때 진행 카드에 띄울 한마디 (비우면 화면 기본 문구)
+    @Column(name = "completion_message", length = 60)
+    private String completionMessage;
+
     private LocalDateTime archivedAt;
 
     private LocalDateTime deletedAt;
@@ -74,6 +78,14 @@ public class Project {
         project.totalUnits = totalUnits;
         project.examDate = examDate;
         return project;
+    }
+
+    public void rename(String name) {
+        this.name = name;
+    }
+
+    public void changeCompletionMessage(String message) {
+        this.completionMessage = message == null || message.isBlank() ? null : message.strip();
     }
 
     public void updateShared(boolean shared) {

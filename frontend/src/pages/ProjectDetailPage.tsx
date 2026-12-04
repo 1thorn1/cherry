@@ -3,9 +3,9 @@ import { COMPLETION_CHANGED } from '../lib/offlineCompletion'
 import { Suspense, lazy, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { Milestone, NoteKind, ProjectDetail, TimelineEntry } from '../types/project'
-import { addMilestone, addNote, completeMilestoneNow, deleteNote, deleteProject, getProject, getTimeline, renameMilestone, scheduleMilestoneToday, uncompleteMilestoneNow, unscheduleMilestoneToday, updateNote, updateMilestoneProgress, updateProjectShared } from '../api/projects'
+import { addMilestone, addNote, completeMilestoneNow, deleteNote, deleteProject, getProject, getTimeline, renameMilestone, scheduleMilestoneToday, uncompleteMilestoneNow, unscheduleMilestoneToday, updateNote, updateMilestoneProgress, updateProject, updateProjectShared } from '../api/projects'
 import { getChallengeProjectLinks } from '../api/challenges'
-import MilestoneTrack from '../components/MilestoneTrack'
+import JuiceGlass from '../components/JuiceGlass'
 import MilestoneChipGrid from '../components/MilestoneChipGrid'
 import SidePeek from '../components/SidePeek'
 import ErrorBoundary from '../components/ErrorBoundary'
@@ -14,7 +14,7 @@ const MilestoneDocument = lazy(() => import('../components/MilestoneDocument'))
 import NoteEntry from '../components/NoteEntry'
 import AutoGrowTextarea from '../components/AutoGrowTextarea'
 import { IconArrowRight, IconCheck, IconPlant2, IconPlus } from '@tabler/icons-react'
-import { Card, EmptyState, ErrorBanner, PrimaryButton, ProgressBar, SecondaryButton, Segment } from '../components/ui'
+import { Card, EmptyState, ErrorBanner, PrimaryButton, SecondaryButton, Segment } from '../components/ui'
 
 const kindLabels: Record<string, string> = {
   AUTO_LOG: '완료',
@@ -127,6 +127,32 @@ export default function ProjectDetailPage() {
   }
 
 
+
+  // 프로젝트 수정 (이름 옆 "수정" 버튼): 이름 + 다 끝냈을 때 한마디
+  const [editingProject, setEditingProject] = useState(false)
+  const [nameDraft, setNameDraft] = useState('')
+  const [messageDraft, setMessageDraft] = useState('')
+  const [savingProject, setSavingProject] = useState(false)
+  function startEditProject() {
+    if (!detail) return
+    setNameDraft(detail.project.name)
+    setMessageDraft(detail.project.completion_message ?? '')
+    setEditingProject((v) => !v)
+  }
+  async function handleSaveProject() {
+    if (!detail || savingProject) return
+    if (!nameDraft.trim()) { setError('프로젝트 이름을 입력해주세요'); return }
+    setSavingProject(true)
+    try {
+      const updated = await updateProject(projectId, { name: nameDraft.trim(), completion_message: messageDraft.trim() })
+      setDetail({ ...detail, project: updated })
+      setEditingProject(false)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '프로젝트를 저장하지 못했습니다')
+    } finally {
+      setSavingProject(false)
+    }
+  }
 
   async function handleToggleShared() {
     if (!detail || sharingToggle) return
@@ -285,6 +311,11 @@ export default function ProjectDetailPage() {
   const completedCount = detail.milestones.filter((m) => m.completed).length
   const nextMilestone = detail.milestones.find((m) => !m.completed && m.started_at) ?? detail.milestones.find((m) => !m.completed)
   const todayCount = detail.milestones.filter((m) => m.scheduled_today && !m.completed).length
+  const remaining = detail.milestones.length - completedCount
+  const allDone = detail.milestones.length > 0 && remaining === 0
+  const daysToExam = detail.project.exam_date
+    ? Math.round((new Date(`${detail.project.exam_date}T00:00:00`).getTime() - new Date(new Date().toDateString()).getTime()) / 86_400_000)
+    : null
   const typeLabel = { FREE: '자유 프로젝트', PROGRESS: '진도형 프로젝트', EXAM: '시험 준비' }[detail.project.type]
 
   return (
@@ -301,6 +332,13 @@ export default function ProjectDetailPage() {
           <p className="mt-2 text-[13px] text-[var(--ink-muted)]">진행 상황과 할 일, 관련 기록을 한곳에서 관리하세요.</p>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            onClick={startEditProject}
+            aria-expanded={editingProject}
+            className="text-[11px] font-medium text-[var(--ink-faint)] hover:text-[var(--ink)]"
+          >
+            수정
+          </button>
           <button
             onClick={handleDelete}
             disabled={deleting}
@@ -321,20 +359,55 @@ export default function ProjectDetailPage() {
         </div>
       </div>
 
+      {/* 프로젝트 수정: 이름 + 다 끝냈을 때 한마디. 회차 수·시험일은 구간을 다시 만들어야 해서 여기서 안 바꾼다 */}
+      <Collapse open={editingProject}>
+        <Card className="mb-6 p-4 sm:p-5">
+          <form onSubmit={(e) => { e.preventDefault(); void handleSaveProject() }} onKeyDown={(e) => { if (e.key === 'Escape') setEditingProject(false) }} className="grid gap-4">
+            <h2 className="text-[16px] font-semibold text-[var(--ink)]">프로젝트 수정</h2>
+            <label className="block">
+              <span className="mb-1.5 block text-[13px] font-medium text-[var(--ink)]">프로젝트 이름</span>
+              <input id="project-name" value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} maxLength={100} placeholder="프로젝트 이름" className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-2.5 text-[15px] text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)] focus:border-[var(--line-strong)] focus:ring-2 focus:ring-[var(--wood-soft)]" />
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-[13px] font-medium text-[var(--ink)]">다 끝냈을 때 한마디 <span className="font-normal text-[var(--ink-muted)]">(선택)</span></span>
+              <input id="completion-message" value={messageDraft} onChange={(e) => setMessageDraft(e.target.value)} maxLength={40} placeholder="다 마셨어요" className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-2.5 text-[15px] text-[var(--ink)] outline-none placeholder:text-[var(--ink-faint)] focus:border-[var(--line-strong)] focus:ring-2 focus:ring-[var(--wood-soft)]" />
+              <span className="mt-1.5 block text-[11px] text-[var(--ink-muted)]">모든 구간을 끝내면 진행 현황에 크게 떠요. 비워 두면 "다 마셨어요".</span>
+            </label>
+            <div className="flex justify-end gap-2">
+              <SecondaryButton onClick={() => setEditingProject(false)}>취소</SecondaryButton>
+              <PrimaryButton type="submit" disabled={savingProject}>{savingProject ? '저장 중…' : '저장'}</PrimaryButton>
+            </div>
+          </form>
+        </Card>
+      </Collapse>
+
       {error && <ErrorBanner message={error} />}
 
       <div className={`grid items-start gap-6 ${detail.project.type === 'FREE' ? '' : 'lg:grid-cols-[minmax(0,1fr)_300px]'}`}>
       <div className="min-w-0 space-y-4">
-      {challengeId === null && <Card className="relative overflow-hidden p-5 sm:p-6">
-        <div className="pointer-events-none absolute -right-6 -top-8 h-36 w-36 rounded-full bg-[var(--sprout-soft)] opacity-60" />
-        <div className="relative">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-[16px] font-semibold text-[var(--ink)]">진행 현황</h2>
-            <span className="rounded-full bg-[var(--sprout-soft)] px-2.5 py-1 text-[12px] font-semibold text-[var(--sprout)]">{detail.milestones.length ? Math.round(completedCount / detail.milestones.length * 100) : 0}%</span>
+      {/* 진행 현황: 남은 구간을 "줄어드는 체리 주스"로. 끝낼 때마다 한 모금씩 줄고, 다 끝내면 직접 정한 한마디가 뜬다 */}
+      {challengeId === null && <Card className="p-5 sm:p-6">
+        <h2 className="text-[16px] font-semibold text-[var(--ink)]">진행 현황</h2>
+        <div className="mt-1 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4">
+          <div className="min-w-0">
+            {allDone ? (
+              <p className="font-display text-[30px] leading-[40px] text-[var(--ink)] [text-wrap:balance] sm:text-[34px]">{detail.project.completion_message ?? '다 마셨어요'}</p>
+            ) : (
+              <p className="font-display text-[40px] leading-[48px] tabular-nums text-[var(--ink)]">{remaining}<span className="ml-2 font-sans text-[15px] text-[var(--ink-muted)]">구간 남음</span></p>
+            )}
+            <p className="mb-4 mt-1 text-[13px] text-[var(--ink-muted)]">
+              {detail.milestones.length === 0 ? '항목을 추가해 프로젝트를 정리하세요.'
+                : allDone ? `${detail.milestones.length}개 구간을 모두 끝냈어요`
+                : `${detail.milestones.length}개 중 ${completedCount}개 마셨어요 · ${Math.round(completedCount / detail.milestones.length * 100)}%`}
+            </p>
+            {(nextMilestone || daysToExam !== null) && (
+              <dl className="grid gap-2 border-t border-[var(--line)] pt-4 text-[13px]">
+                {nextMilestone && <div className="flex gap-3"><dt className="w-16 flex-none text-[var(--ink-muted)]">다음 구간</dt><dd className="min-w-0 font-semibold text-[var(--ink)]">{nextMilestone.title}</dd></div>}
+                {daysToExam !== null && <div className="flex gap-3"><dt className="w-16 flex-none text-[var(--ink-muted)]">시험까지</dt><dd className="font-semibold tabular-nums text-[var(--ink)]">{daysToExam > 0 ? `D-${daysToExam}` : daysToExam === 0 ? 'D-DAY' : `D+${-daysToExam}`}</dd></div>}
+              </dl>
+            )}
           </div>
-          <p className="mb-4 mt-3 font-display text-[30px] tabular-nums text-[var(--ink)]">{completedCount}<span className="ml-2 font-sans text-[14px] text-[var(--ink-muted)]">/ {detail.milestones.length}개 완료</span></p>
-          <ProgressBar value={completedCount} max={detail.milestones.length} label="프로젝트 진행률" />
-          <p className="mt-3 text-[13px] text-[var(--ink-muted)]">{nextMilestone ? `다음 할 일 · ${nextMilestone.title}` : detail.milestones.length ? '모든 항목을 완료했어요. 기록 탭에서 이전 내용을 확인할 수 있어요.' : '항목을 추가해 프로젝트를 정리하세요.'}</p>
+          <JuiceGlass total={detail.milestones.length} done={completedCount} className="h-[110px] w-[88px] sm:h-[140px] sm:w-[112px]" />
         </div>
       </Card>}
 
@@ -344,7 +417,6 @@ export default function ProjectDetailPage() {
         <Card className="p-4 sm:p-5">
           <h2 className="text-[16px] font-semibold text-[var(--ink)]">프로젝트 항목</h2>
           <p className="mb-4 mt-1 text-[13px] text-[var(--ink-muted)]">항목을 누르면 오른쪽에 그 구간 문서가 열려요.</p>
-          {detail.milestones.length > 0 && <MilestoneTrack milestones={detail.milestones} />}
           {detail.project.type === 'FREE' && (
             <div className="mt-3 flex gap-2">
               <input

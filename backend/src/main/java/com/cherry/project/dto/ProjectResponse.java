@@ -17,7 +17,8 @@ public record ProjectResponse(
         boolean shared,
         boolean starred,
         List<Integer> workDays,
-        LocalDateTime createdAt
+        LocalDateTime createdAt,
+        String completionMessage
 ) {
     public static ProjectResponse from(Project project) {
         return new ProjectResponse(
@@ -31,7 +32,8 @@ public record ProjectResponse(
                 project.isShared(),
                 project.isStarred(),
                 project.getWorkDaysList(),
-                project.getCreatedAt()
+                project.getCreatedAt(),
+                project.getCompletionMessage()
         );
     }
 }
