@@ -1,0 +1,282 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- render.mjs가 헤드리스 크로미움으로 여는 렌더 전용 씬. 앱에는 포함되지 않는다. -->
+<script type="importmap">
+{ "imports": { "three": "/three/build/three.module.js", "three/addons/": "/three/examples/jsm/" } }
+</script>
+</head>
+<body style="margin:0;background:transparent">
+<script type="module">
+import * as THREE from 'three'
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js'
+import { MTLLoader } from 'three/addons/loaders/MTLLoader.js'
+import * as models from '/lib/models.js'
+
+// 스프라이트 규격 — FarmCanvas의 TILE_W/TILE_H/ANCHOR와 짝을 이룬다.
+// 1×1 바닥 칸의 대각선(√2)이 W 픽셀이 되게 잡으면 30° 내려다볼 때 마름모가 정확히 2:1이다.
+const W = 256
+const H = 384
+const ANCHOR_Y = 300 // 칸 윗면 중심이 찍히는 픽셀 y
+const PX_PER_UNIT = W / Math.SQRT2
+
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true })
+renderer.setPixelRatio(1)
+renderer.setSize(W, H)
+renderer.outputColorSpace = THREE.SRGBColorSpace
+renderer.shadowMap.enabled = true
+renderer.shadowMap.type = THREE.PCFSoftShadowMap
+document.body.appendChild(renderer.domElement)
+
+// 유니티로 치면 Projection: Orthographic 카메라. 45° 돌리고 30° 내려다본다.
+// cols = 바닥을 몇 칸×몇 칸 차지하는지. 건물(2×2)은 캔버스를 그만큼 키우고 같은 배율로 찍는다 —
+// 픽셀 크기가 같아야 작물 옆에 놓아도 크기가 맞는다. 바닥 중심은 언제나 아래에서 84·cols px 위.
+function makeCamera(cols) {
+  const w = W * cols
+  const below = (H - ANCHOR_Y) * cols
+  const above = H * cols - below
+  const camera = new THREE.OrthographicCamera(
+    -w / 2 / PX_PER_UNIT, w / 2 / PX_PER_UNIT, above / PX_PER_UNIT, -below / PX_PER_UNIT, 0.1, 100)
+  const pitch = THREE.MathUtils.degToRad(30)
+  const yaw = THREE.MathUtils.degToRad(45)
+  camera.position.set(Math.sin(yaw) * Math.cos(pitch) * 20, Math.sin(pitch) * 20, Math.cos(yaw) * Math.cos(pitch) * 20)
+  camera.lookAt(0, 0, 0)
+  return camera
+}
+
+// 조명은 모든 스프라이트에 똑같이 — 한 번 잡고 고정 (farm-spec 12절).
+function makeScene(cols = 1) {
+  const scene = new THREE.Scene()
+  scene.add(new THREE.HemisphereLight(0xfff4dc, 0x8a7a68, 2.2))
+  scene.add(new THREE.AmbientLight(0xffffff, 0.9)) // 해 반대편 면도 너무 어두워지지 않게
+  const sun = new THREE.DirectionalLight(0xfff0d6, 2.4)
+  sun.position.set(-3, 8, 5)
+  sun.castShadow = true
+  sun.shadow.mapSize.set(1024, 1024)
+  const reach = 1 + cols
+  Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 0.1, far: 30 })
+  sun.shadow.radius = 4
+  scene.add(sun)
+  return scene
+}
+
+const TILE_COLORS = {
+  grass: { top: 0x6f9d4f, side: 0x6b4a32 },
+  soil: { top: 0x9c7a5c, side: 0x6f4c33 },
+  tilled: { top: 0x7a4e32, side: 0x5e3b25 },
+}
+
+// 바닥 칸. 팩에 땅 타일이 없어서 같은 조명·같은 로우폴리 톤으로 직접 만든다.
+function addTile(scene, kind, colors) {
+  const color = TILE_COLORS[kind]
+  if (kind !== 'grass') {
+    // 밭 칸은 models.js에서 깎는다 (두둑을 흙더미처럼 빚은 모양). colors로 단계별 흙 색을 바꿀 수 있다.
+    const hex = (n) => `#${n.toString(16).padStart(6, '0')}`
+    scene.add(models.soilTile({ tilled: kind === 'tilled', top: hex(color.top), side: hex(color.side), ridge: '#8c5c3c', ...colors }))
+    return
+  }
+  const thickness = 0.09
+  const box = new THREE.Mesh(new THREE.BoxGeometry(1, thickness, 1), [
+    new THREE.MeshLambertMaterial({ color: color.side }), new THREE.MeshLambertMaterial({ color: color.side }),
+    new THREE.MeshLambertMaterial({ color: color.top }), new THREE.MeshLambertMaterial({ color: color.side }),
+    new THREE.MeshLambertMaterial({ color: color.side }), new THREE.MeshLambertMaterial({ color: color.side }),
+  ])
+  box.position.y = -thickness / 2
+  box.receiveShadow = true
+  scene.add(box)
+  if (kind === 'tilled') {
+    // 밭고랑 — 낮은 두둑 세 줄
+    for (const z of [-0.3, 0, 0.3]) {
+      const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.035, 0.14), new THREE.MeshLambertMaterial({ color: 0x8c5c3c }))
+      ridge.position.set(0, 0.0175, z)
+      ridge.receiveShadow = true
+      ridge.castShadow = true
+      scene.add(ridge)
+    }
+  }
+  if (kind === 'grass') {
+    // 잔디 결이 보이게 작은 덤불 몇 개
+    for (const [x, z] of [[-0.28, 0.22], [0.25, -0.3], [0.1, 0.32], [-0.33, -0.18]]) {
+      const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.08, 4), new THREE.MeshLambertMaterial({ color: 0x6a9a44 }))
+      tuft.position.set(x, 0.04, z)
+      scene.add(tuft)
+    }
+  }
+}
+
+// palette: 재질 이름 → 색(#hex). 다른 작가의 팩을 섞을 때 색감을 우리 쪽으로 맞추는 용도 —
+// 예) Kenney 자연 팩은 잎이 청록, 흙이 주황이라 이름별로 Quaternius 톤 초록·갈색으로 바꿔 굽는다.
+async function loadModel(base, name, palette = {}) {
+  const materials = await new MTLLoader().setPath(base).loadAsync(`${name}.mtl`)
+  materials.preload()
+  const object = await new OBJLoader().setMaterials(materials).setPath(base).loadAsync(`${name}.obj`)
+  object.traverse((child) => {
+    if (!child.isMesh) return
+    child.castShadow = true
+    child.receiveShadow = true
+    const list = Array.isArray(child.material) ? child.material : [child.material]
+    // 블렌더가 내보낸 MTL의 Kd는 이미 선형(linear) 값인데 MTLLoader가 sRGB로 보고 한 번 더 선형으로
+    // 바꿔서 색이 거의 검게 나온다. 그 변환을 한 번 되돌린다.
+    child.material = list.map((m) => new THREE.MeshLambertMaterial({
+      name: m.name, color: palette[m.name] ? new THREE.Color(palette[m.name]) : m.color.clone().convertLinearToSRGB(), flatShading: true,
+    }))
+    if (child.material.length === 1) child.material = child.material[0]
+  })
+  return object
+}
+
+// 같은 작물의 1~4단계는 같은 배율이어야 자라는 게 보인다 — 다 자란 모델(ref)로 배율을 정한다.
+const fitCache = new Map()
+async function fitScale(base, ref, fit, maxHeight = 1.15) {
+  const key = `${base}${ref}:${fit}:${maxHeight}`
+  if (!fitCache.has(key)) {
+    const box = new THREE.Box3().setFromObject(await loadModel(base, ref))
+    const size = box.getSize(new THREE.Vector3())
+    // 가로 폭과 높이 둘 다 상한 — 가늘고 긴 모델(밀)이 화면을 뚫지 않게
+    fitCache.set(key, Math.min(fit / Math.max(size.x, size.z), maxHeight / size.y))
+  }
+  return fitCache.get(key)
+}
+
+// 밤 창문 불빛만 남긴 겹침 그림. 건물 면은 색은 안 칠하고 깊이만 남긴다(유니티의 ColorMask 0) —
+// 보이지는 않지만 뒤에 있는 것을 가린다. 모델마다 창이 만들어진 방식이 달라서 세 가지로 찾는다.
+//  1) panes — 창유리가 면으로 붙은 모델(사일로 집의 검은 창). 그 재질 중 세로로 선 면만 칠한다 —
+//     같은 재질이 지붕에도 쓰여서, 비스듬히 누운 면은 뺀다.
+//  2) frames — 헛간 옆 창은 흰 창틀 안으로 벽 뒤층이 비쳐 보이는 구조라 칠할 면이 따로 없다.
+//     흰 면을 서로 붙은 덩어리로 묶고, 창 크기의 납작한 정사각형 틀이면 그 안에 불빛 판을 끼운다.
+//  3) walls·roof — 문이 열린 헛간·닭장은 안이 들여다보인다. 벽 안쪽에 빛나는 상자(실내등)를 넣는다.
+//     상자는 벽 재질 범위보다 조금 작게, 높이는 처마(지붕이 시작되는 높이)까지만 — 더 크면 밖으로 삐져나온다.
+function keepOnlyWindows(object, { panes = [], frames, walls = [], roof }) {
+  const glow = new THREE.MeshBasicMaterial({ color: 0xffd27a, side: THREE.DoubleSide })
+  const hide = new THREE.MeshBasicMaterial({ colorWrite: false })
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3()
+  const wallBox = new THREE.Box3()
+  let eave = Infinity
+  const frameTris = []
+  const meshes = []
+  object.traverse((child) => { if (child.isMesh) meshes.push(child) })
+  for (const mesh of meshes) {
+    const pos = mesh.geometry.attributes.position
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    const groups = mesh.geometry.groups.length ? mesh.geometry.groups : [{ start: 0, count: pos.count, materialIndex: 0 }]
+    const lit = []
+    for (const group of groups) {
+      const name = mats[group.materialIndex].name
+      for (let i = group.start; i < group.start + group.count; i += 3) {
+        a.fromBufferAttribute(pos, i); b.fromBufferAttribute(pos, i + 1); c.fromBufferAttribute(pos, i + 2)
+        if (walls.includes(name)) wallBox.expandByPoint(a).expandByPoint(b).expandByPoint(c)
+        if (name === roof) eave = Math.min(eave, a.y, b.y, c.y)
+        if (name === frames) frameTris.push([a.clone(), b.clone(), c.clone()])
+        if (!panes.includes(name)) continue
+        n.subVectors(c, b).cross(a.clone().sub(b)).normalize()
+        if (Math.abs(n.y) < 0.35) lit.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z)
+      }
+    }
+    mesh.material = hide
+    mesh.castShadow = false
+    if (lit.length) {
+      const geometry = new THREE.BufferGeometry()
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(lit, 3))
+      object.add(lit3(new THREE.Mesh(geometry, glow)))
+    }
+  }
+  const height = new THREE.Box3().setFromObject(object).getSize(new THREE.Vector3()).y
+  for (const box of clusters(frameTris)) {
+    const size = box.getSize(new THREE.Vector3())
+    const across = Math.max(size.x, size.z)
+    const thin = Math.min(size.x, size.z)
+    const square = size.y / across
+    // 창: 벽에 붙은 납작한 틀, 대략 정사각형, 건물 높이의 1/10~1/3, 바닥에서 떨어져 있음(문 제외)
+    if (thin > across * 0.5 || square < 0.6 || square > 1.7) continue
+    if (size.y < height * 0.08 || size.y > height * 0.33 || box.min.y < height * 0.12) continue
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(across * 0.82, size.y * 0.82), glow)
+    pane.position.copy(box.getCenter(new THREE.Vector3()))
+    if (size.x < size.z) pane.rotation.y = Math.PI / 2
+    object.add(lit3(pane))
+  }
+  if (!wallBox.isEmpty() && eave < Infinity) {
+    const size = wallBox.getSize(new THREE.Vector3())
+    const center = wallBox.getCenter(new THREE.Vector3())
+    const tall = eave - wallBox.min.y
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(size.x * 0.9, tall, size.z * 0.9), glow)
+    lamp.position.set(center.x, wallBox.min.y + tall / 2, center.z)
+    object.add(lit3(lamp))
+  }
+}
+
+// 깊이를 먼저 다 쓴 뒤에 그려야 같은 면끼리 싸우지 않는다
+function lit3(mesh) {
+  mesh.renderOrder = 1
+  return mesh
+}
+
+// 꼭짓점을 공유하는 삼각형끼리 한 덩어리로 묶는다(union-find). 덩어리마다 경계 상자를 돌려준다.
+function clusters(tris) {
+  const parent = tris.map((_, i) => i)
+  const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])))
+  const owner = new Map()
+  tris.forEach((tri, i) => {
+    for (const v of tri) {
+      const key = `${v.x.toFixed(3)},${v.y.toFixed(3)},${v.z.toFixed(3)}`
+      if (owner.has(key)) parent[find(i)] = find(owner.get(key))
+      else owner.set(key, i)
+    }
+  })
+  const boxes = new Map()
+  tris.forEach((tri, i) => {
+    const root = find(i)
+    if (!boxes.has(root)) boxes.set(root, new THREE.Box3())
+    for (const v of tri) boxes.get(root).expandByPoint(v)
+  })
+  return [...boxes.values()]
+}
+
+window.renderSprite = async ({ tile, model, custom, options = {}, base, ref, fit = 0.8, cols = 1, maxHeight, glow, palette, shadowCatcher = true }) => {
+  const scene = makeScene(cols)
+  const camera = makeCamera(cols)
+  renderer.setSize(W * cols, H * cols)
+  if (tile) addTile(scene, tile, options) // 밭 칸이면 options = 흙 색
+  if (custom) {
+    // 직접 깎은 모델은 칸 단위로 만들어서 크기·위치를 그대로 쓴다 (맞춤 배율·가운데 정렬 없음)
+    scene.add(models[custom](options))
+    if (shadowCatcher) {
+      const catcher = new THREE.Mesh(new THREE.PlaneGeometry(cols + 2, cols + 2), new THREE.ShadowMaterial({ opacity: 0.22 }))
+      catcher.rotation.x = -Math.PI / 2
+      catcher.receiveShadow = true
+      scene.add(catcher)
+    }
+  }
+  if (model) {
+    const object = await loadModel(base, model, palette)
+    if (glow) keepOnlyWindows(object, glow)
+    const scale = await fitScale(base, ref ?? model, fit, maxHeight ?? 1.15 * cols)
+    object.scale.setScalar(scale)
+    const box = new THREE.Box3().setFromObject(object)
+    const center = box.getCenter(new THREE.Vector3())
+    object.position.x -= center.x
+    object.position.z -= center.z
+    object.position.y -= box.min.y
+    scene.add(object)
+    if (!tile && !glow && shadowCatcher) {
+      // 땅 없이 그림자만 받는 투명 판 — 어느 칸 위에 올려도 발밑 그림자가 생긴다
+      const catcher = new THREE.Mesh(new THREE.PlaneGeometry(cols === 1 ? 1 : cols + 1, cols === 1 ? 1 : cols + 1), new THREE.ShadowMaterial({ opacity: 0.22 }))
+      catcher.rotation.x = -Math.PI / 2
+      catcher.receiveShadow = true
+      scene.add(catcher)
+    }
+  }
+  renderer.render(scene, camera)
+  // 크게 렌더한 뒤 절반으로 줄여서 내보낸다 — 계단 현상 없이 앱 배율(칸 가로 128px)에 맞춘다.
+  const small = document.createElement('canvas')
+  small.width = W * cols / 2
+  small.height = H * cols / 2
+  const ctx = small.getContext('2d')
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(renderer.domElement, 0, 0, small.width, small.height)
+  return small.toDataURL('image/png')
+}
+window.ready = true
+</script>
+</body>
+</html>
