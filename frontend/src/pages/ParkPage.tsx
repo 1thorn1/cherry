@@ -14,7 +14,8 @@ import { CoinIcon } from '../components/Coin'
 // PixiJS(약 100KB gzip)는 농장 탭을 열 때만 받는다.
 const FarmCanvas = lazy(() => import('../components/FarmCanvas'))
 
-// FarmCanvas의 CROP_STAGES와 같은 순서. 범례는 HTML이라 PixiJS 청크를 끌어오지 않게 따로 둔다.
+// FarmCanvas의 STAGE_MIN과 같은 단계. 범례는 HTML이라 PixiJS 청크를 끌어오지 않게 따로 둔다.
+// 단계마다 흙 색(tile_tilled_N)과 작물 크기가 함께 바뀐다.
 const LEGEND = [
   { image: null, label: '0개' },
   { image: 'bushberries_1', label: '1개' },
@@ -22,6 +23,7 @@ const LEGEND = [
   { image: 'bushberries_3', label: '4~5개' },
   { image: 'bushberries_4', label: '6개 이상' },
 ]
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
 
 const itemLabels: Record<string, string> = {
   cherry: '체리',
@@ -46,6 +48,35 @@ const seasonLabels: Record<string, string> = {
   SUMMER: '여름',
   FALL: '가을',
   WINTER: '겨울',
+}
+
+function DayDetail({ day, today }: { day: DailyCount; today: string }) {
+  const date = new Date(`${day.date}T00:00:00`)
+  const future = day.date > today
+  return (
+    <section aria-live="polite" className="border-t border-[var(--line)] px-4 py-4 sm:px-5">
+      <div className="mb-2 flex items-baseline justify-between gap-2">
+        <h3 className="font-display text-[20px] leading-7 text-[var(--ink)]">
+          {date.getMonth() + 1}월 {date.getDate()}일 <span className="text-[var(--ink-muted)]">({WEEKDAYS[date.getDay()]})</span>
+        </h3>
+        {!future && <span className="rounded-[8px] bg-[var(--sprout-soft)] px-2 py-0.5 text-[12px] font-medium text-[var(--sprout)]">{day.count}개 완료</span>}
+      </div>
+      {future ? (
+        <p className="text-[13px] text-[var(--ink-muted)]">아직 오지 않은 날이에요.</p>
+      ) : day.titles.length === 0 ? (
+        <p className="text-[13px] text-[var(--ink-muted)]">이날은 쉬어 갔어요. 밭은 그대로 기다리고 있어요.</p>
+      ) : (
+        <ul className="space-y-1.5">
+          {day.titles.map((title, i) => (
+            <li key={i} className="flex items-start gap-2 text-[15px] leading-[22px] text-[var(--ink)]">
+              <IconPlant2 size={16} stroke={1.8} className="mt-[3px] shrink-0 text-[var(--sprout)]" aria-hidden />
+              <span className="break-keep">{title}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
 }
 
 export default function ParkPage() {
@@ -148,20 +179,20 @@ export default function ParkPage() {
           <FarmCanvas days={days} today={today} season={farm.season} selected={selectedDate} onSelect={setSelectedDate} />
         </Suspense>
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] px-4 py-3 text-[12px] text-[var(--ink-muted)] sm:px-5">
-          <p aria-live="polite">{selectedDay
-            ? <><span className="font-medium text-[var(--ink)]">{Number(selectedDay.date.slice(5, 7))}월 {Number(selectedDay.date.slice(8, 10))}일</span> · {selectedDay.date > today ? '아직 오지 않은 날' : `${selectedDay.count}개 완료`}</>
-            : '칸을 누르면 그날 기록을 볼 수 있어요.'}</p>
+          <p>칸을 누르면 그날 한 일을 볼 수 있어요.</p>
           <div className="flex items-center gap-1" aria-label="범례: 적음에서 많음까지">
             <span>적음</span>
             {/* 밭 타일 위에 그 단계 작물을 겹쳐 그린다 (배경 이미지 두 장) */}
-            {LEGEND.map((step) => <span key={step.label} role="img" aria-label={step.label} title={step.label} className="inline-block h-9 w-9 bg-no-repeat"
+            {LEGEND.map((step, stage) => <span key={step.label} role="img" aria-label={step.label} title={step.label} className="inline-block h-9 w-9 bg-no-repeat"
               style={{
-                backgroundImage: [step.image && `url(/farm/q/${step.image}.png)`, 'url(/farm/q/tile_tilled.png)'].filter(Boolean).join(', '),
+                backgroundImage: [step.image && `url(/farm/q/${step.image}.png)`, `url(/farm/q/tile_tilled_${stage}.png)`].filter(Boolean).join(', '),
                 backgroundSize: '44px 66px', backgroundPosition: 'center bottom -4px',
               }} />)}
             <span>많음</span>
           </div>
         </div>
+        {/* 누른 칸의 그날 한 일 — 달력 월간 요약(daily_counts)에 이미 완료 제목이 들어 있다 */}
+        {selectedDay && <DayDetail day={selectedDay} today={today} />}
       </Card>
 
       {error && <ErrorBanner message={error} />}

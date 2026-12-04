@@ -2,6 +2,7 @@
 // 블렌더 대신 헤드리스 크로미움 + Three.js로 렌더한다 — 씬(카메라·조명)은 scene.html에 고정.
 //
 //   node scripts/farm-render/render.mjs <팩 폴더> [출력 폴더]
+//   CUSTOM_ONLY=1 node scripts/farm-render/render.mjs   팩 없이 직접 깎은 모델(models.js)만 굽기
 //
 // <팩 폴더> 안에 Quaternius 팩을 아래 이름으로 풀어둔다 (quaternius.com, 전부 CC0):
 //   Ultimate Crops/OBJ/            작물 (단계별 _1~_4)
@@ -19,9 +20,9 @@ import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const source = process.argv[2]
+const source = process.argv[2] ?? ''
 const out = resolve(process.argv[3] ?? join(here, '../../public/farm/q'))
-if (!source || !existsSync(source)) {
+if (!process.env.CUSTOM_ONLY && (!source || !existsSync(source))) {
   console.error('사용법: node scripts/farm-render/render.mjs <팩 폴더> [출력 폴더]')
   process.exit(1)
 }
@@ -57,6 +58,15 @@ export const CROPS = ['BushBerries', 'Corn', 'Tomato', 'Beet', 'Pumpkin', 'Apple
 const TREES = ['CommonTree_1', 'CommonTree_2', 'PineTree_1', 'PineTree_2']
 const TREE_SEASONS = { green: '', autumn: 'Autumn_', snow: 'Snow_' }
 
+// 갈아둔 밭 단계별 흙 색: [윗면, 옆면, 두둑]
+const TILLED_STAGES = [
+  { top: '#a5835f', side: '#7a5a3e', ridge: '#b08e69' },
+  { top: '#916647', side: '#6c4a32', ridge: '#9d7252' },
+  { top: '#7a4e32', side: '#5e3b25', ridge: '#8c5c3c' },
+  { top: '#64391f', side: '#4f2e1a', ridge: '#76472b' },
+  { top: '#4e2a15', side: '#3e2111', ridge: '#603620' },
+]
+
 // 출력 이름 → 렌더 설정
 export const SPRITES = {
   tile_grass: { tile: 'grass' },
@@ -86,7 +96,23 @@ export const SPRITES = {
   ...Object.fromEntries(Object.entries(FLOWERS).map(([name, model]) => [`deco_flower_${name}`, { model, base: kenney, fit: 0.6, palette: KENNEY_PALETTE }])),
   ...Object.fromEntries(PROPS.map((model) => [`prop_${model.toLowerCase()}`, { model, base: villageProps, fit: 0.8 }])),
   house_glow: { model: 'House_2', base: village, cols: 2, fit: 1.5, glow: { panes: ['Windows'] } },
+  // ── 직접 깎은 모델 (models.js) — 팩이 없어도 구워진다 ──
+  fence_x: { custom: 'fence', options: { axis: 'x', seed: 1 } },
+  fence_z: { custom: 'fence', options: { axis: 'z', seed: 2 } },
+  fence_post: { custom: 'fence', options: { postOnly: true, seed: 3 } },
+  pond_green: { custom: 'pond', cols: 3, options: {} },
+  pond_snow: { custom: 'pond', cols: 3, options: { winter: true } },
+  well: { custom: 'well', cols: 2 }, // 지붕 그림자가 길어서 큰 캔버스에 굽는다
+  moon: { custom: 'moon', shadowCatcher: false },
+  sign: { custom: 'sign' }, // 밭 앞 요일 팻말 (글자는 앱에서 얹는다)
+  // 갈아둔 밭 — 그날 완료 개수 단계(0~4)마다 흙 색을 달리 굽는다. 깃허브 잔디처럼 많이 한 날일수록 진하다
+  // (0 = 마른 연갈색 흙, 4 = 물을 듬뿍 준 짙은 흙). 작물 높이와 함께 두 겹으로 보여준다.
+  ...Object.fromEntries(TILLED_STAGES.map((colors, stage) => [`tile_tilled_${stage}`, { tile: 'tilled', options: colors }])),
+  ...Object.fromEntries(['white', 'brown'].flatMap((variant) => [0, 1, 2, 3].map((frame) =>
+    [`chicken_${variant}_${frame}`, { custom: 'chicken', options: { variant, frame } }]))),
 }
+// 팩이 필요 없는 그림 (밭 칸 + 직접 깎은 모델). CUSTOM_ONLY=1 이면 이것만 굽는다.
+const SELF_MADE = Object.keys(SPRITES).filter((name) => SPRITES[name].custom || name === 'tile_soil' || name.startsWith('tile_tilled'))
 
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.obj': 'text/plain', '.mtl': 'text/plain', '.png': 'image/png' }
 const threeRoot = join(here, '../../node_modules/three')
@@ -99,6 +125,7 @@ await page.route('http://render.local/**', (route) => {
   const file = path === '/' ? join(here, 'scene.html')
     : path.startsWith('/three/') ? join(threeRoot, path.slice('/three/'.length))
     : path.startsWith('/src/') ? join(source, path.slice('/src/'.length))
+    : path.startsWith('/lib/') ? join(here, path.slice('/lib/'.length))
     : null
   if (!file || !existsSync(file)) return route.fulfill({ status: 404, body: 'not found' })
   route.fulfill({ status: 200, contentType: types[extname(file)] ?? 'application/octet-stream', body: readFileSync(file) })
@@ -108,7 +135,7 @@ await page.goto('http://render.local/')
 await page.waitForFunction(() => window.ready === true)
 
 mkdirSync(out, { recursive: true })
-const only = process.env.ONLY?.split(',')
+const only = process.env.ONLY?.split(',') ?? (process.env.CUSTOM_ONLY ? SELF_MADE : null)
 for (const [name, spec] of Object.entries(SPRITES)) {
   if (only && !only.includes(name)) continue
   const dataUrl = await page.evaluate((s) => window.renderSprite(s), spec)
