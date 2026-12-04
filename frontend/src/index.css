@@ -1,5 +1,17 @@
 @import "tailwindcss";
 
+/* 표제용 서체: 에스코어드림 5 Medium (S-Core, 무료 상업 사용·웹 임베딩 허용, 파일 수정 금지).
+   배포 원본 파일 그대로 public/fonts에 둔다 — 글자를 잘라내는 서브셋도 "수정"이라 하지 않는다.
+   파일은 굵기 하나뿐이라 어떤 굵기를 요청해도 이 파일을 쓰게 범위(100~900)로 선언한다
+   (안 그러면 브라우저가 가짜 굵게를 만들어 획이 뭉개진다). */
+@font-face {
+  font-family: "S-Core Dream";
+  src: url("/fonts/S-CoreDream-5Medium.woff") format("woff");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* 파키텍트풍 코지(둥글둥글) 톤 — 카드·버튼에 쓰는 모서리 반경을 앱 전체에서 한 번에
    키운다. 기존 rounded-lg/xl/2xl/3xl 클래스는 그대로 두고 실제 값만 더 둥글게. */
 @theme {
@@ -10,7 +22,7 @@
   --radius-3xl: 1.5rem;   /* 24px 큰 패널 */
 
   --font-sans: "IBM Plex Sans KR", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --font-display: "Gowun Dodum", "IBM Plex Sans KR", system-ui, sans-serif;
+  --font-display: "S-Core Dream", "IBM Plex Sans KR", system-ui, sans-serif;
 }
 
 /* Tailwind 기본 회색·흰색·빨강을 흙/나무 토큰에 연결 — text-neutral-*, bg-white 같은 기존 클래스가
@@ -183,11 +195,12 @@ body {
   }
 }
 
-/* 표제용 서체(고운돋움) — 페이지 제목·숫자·카드 제목처럼 짧게 읽는 자리에만 쓴다.
-   굵기가 400 하나뿐이라 font-bold를 겹치지 말고 크기로 위계를 준다. */
+/* 표제용 서체(에스코어드림 5 Medium) — 로고·페이지 제목·숫자·카드 제목처럼 짧게 읽는 자리에만 쓴다.
+   굵기가 하나뿐이라 font-bold를 겹치지 말고 크기로 위계를 준다. */
 .font-display {
   font-family: var(--font-display);
-  font-weight: 400;
+  font-weight: 500;
+  font-synthesis: none;
 }
 
 /* 페인터리 톤 — 눌렀을 때 살짝 눌리는 느낌만 앱 전체 버튼에 기본으로 깔아둔다.
