@@ -40,7 +40,7 @@ import { ensurePushSubscription } from '../lib/push'
 import { usePersistedState } from '../lib/persistedState'
 import { getTodayStr } from '../lib/date'
 import { clockLabel } from '../lib/category'
-import { DAILY_POINT_CAP, taskReward } from '../lib/reward'
+import { dayRewards } from '../lib/reward'
 
 const WEEKDAY_LABELS = ['월', '화', '수', '목', '금', '토', '일']
 
@@ -633,11 +633,12 @@ export default function TodayPage() {
   }
 
   const population = park?.population ?? 0
-  const rewardOf = (task: Task) => taskReward(task, population)
+  // 보상 예상치: 숙성(적어 둔 지 얼마나 됐나)과 그날 순서(곡선)까지 서버 규칙대로 하루를 흉내 낸다
+  const rewards = dayRewards(done, todo, population)
+  const rewardOf = (task: Task) => rewards.byId.get(task.id) ?? 0
   // 오늘 수확: 끝낸 것 / 전체, 받은 체리 / 다 끝내면 받을 체리 (하루 상한 반영)
   const totalCount = todo.length + done.length
-  const earned = Math.min(done.reduce((sum, t) => sum + rewardOf(t), 0), DAILY_POINT_CAP)
-  const possible = Math.min(earned + todo.reduce((sum, t) => sum + rewardOf(t), 0), DAILY_POINT_CAP)
+  const { earned, possible } = rewards
   const isToday = viewDate === today
   const dateLabel = format(new Date(`${viewDate}T00:00:00`), 'yyyy년 M월 d일 EEEE', { locale: ko })
 

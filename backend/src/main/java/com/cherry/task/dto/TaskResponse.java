@@ -19,7 +19,8 @@ public record TaskResponse(
         Long milestoneId,
         Integer notifyOffsetMin,
         String memo,
-        int sortOrder
+        int sortOrder,
+        LocalDateTime createdAt // 보상 칩 예상치(숙성)를 프론트가 계산하는 데 쓴다
 ) {
     public static TaskResponse from(Task task) {
         return new TaskResponse(
@@ -36,7 +37,8 @@ public record TaskResponse(
                 task.getMilestoneId(),
                 task.getNotifyOffsetMin(),
                 task.getMemo(),
-                task.getSortOrder()
+                task.getSortOrder(),
+                task.getCreatedAt()
         );
     }
 }

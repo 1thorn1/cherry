@@ -41,7 +41,7 @@ class OfflineCompletionTest {
         assertEquals(checkedAt, response.effectiveAt());
         service.complete(1L, 10L, checkedAt.plusDays(1));
         assertEquals(checkedAt, task.getCompletedAt());
-        verify(park, times(1)).awardForTaskCompletion(1L, 10L, checkedAt.toLocalDate(), false);
+        verify(park, times(1)).awardForTaskCompletion(1L, 10L, checkedAt.toLocalDate(), false, 1.0);
     }
 
     @Test
@@ -50,7 +50,7 @@ class OfflineCompletionTest {
         var task = Task.create(1L, "Late task", LocalDate.of(2026, 9, 30));
         when(tasks.findByIdAndUserIdAndDeletedAtIsNull(10L, 1L)).thenReturn(Optional.of(task));
         service.complete(1L, 10L, checkedAt);
-        verify(park).awardForTaskCompletion(1L, 10L, LocalDate.of(2026, 10, 1), false);
+        verify(park).awardForTaskCompletion(1L, 10L, LocalDate.of(2026, 10, 1), false, 1.0);
     }
 
     @Test
@@ -68,7 +68,7 @@ class OfflineCompletionTest {
         var response = service.complete(1L, 10L, checkedAt);
         assertEquals(checkedAt, response.completedAt());
         assertEquals(date.atTime(21, 0), response.effectiveAt());
-        verify(park).awardForTaskCompletion(1L, 10L, date.plusDays(1), true);
+        verify(park).awardForTaskCompletion(1L, 10L, date.plusDays(1), true, 1.0);
     }
 
     @Test

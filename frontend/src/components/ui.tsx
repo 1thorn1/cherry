@@ -119,6 +119,8 @@ export function Segment<T extends string>({
 
 // 보상 칩 — 받기 전 "+N"(coin-soft), 받은 뒤 "✓ 받음 +N"(sprout-soft)
 export function RewardChip({ amount, received = false }: { amount: number; received?: boolean }) {
+  // 0이면(방금 적은 할 일이 아직 1점이 안 되는 경우 등) 칩을 숨긴다 — "+0"은 벌받는 느낌을 준다
+  if (amount <= 0) return null
   if (received) {
     return (
       <span className="inline-flex h-6 flex-none items-center gap-1 rounded-[8px] bg-[var(--sprout-soft)] px-2 text-[12px] font-medium text-[var(--ink)]">

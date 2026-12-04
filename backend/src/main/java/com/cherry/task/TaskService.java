@@ -4,6 +4,7 @@ import com.cherry.common.MilestoneNotFoundException;
 import com.cherry.common.TaskNotFoundException;
 import com.cherry.farm.FarmService;
 import com.cherry.park.ParkService;
+import com.cherry.park.RewardRules;
 import com.cherry.project.Milestone;
 import com.cherry.project.MilestoneRepository;
 import com.cherry.project.ProjectRepository;
@@ -131,7 +132,9 @@ public class TaskService {
         task.complete(now, computeEffectiveAt(task, now), milestoneIdToTag);
 
         if (!alreadyCompleted) {
-            parkService.awardForTaskCompletion(userId, taskId, now.toLocalDate(), task.getRoutineId() != null);
+            boolean routine = task.getRoutineId() != null;
+            double ripeness = RewardRules.ripeness(task.getCreatedAt(), now, routine, presetMilestoneId != null);
+            parkService.awardForTaskCompletion(userId, taskId, now.toLocalDate(), routine, ripeness);
             if (presetMilestoneId != null) {
                 milestoneRepository.findById(presetMilestoneId)
                         .filter(m -> m.getCompletedAt() == null)
