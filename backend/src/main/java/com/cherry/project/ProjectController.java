@@ -12,6 +12,7 @@ import com.cherry.project.dto.ProjectDetailResponse;
 import com.cherry.project.dto.ProjectOverviewResponse;
 import com.cherry.project.dto.ProjectResponse;
 import com.cherry.project.dto.ProjectSharedRequest;
+import com.cherry.project.dto.ProjectUpdateRequest;
 import com.cherry.project.dto.ProjectStarredRequest;
 import com.cherry.project.dto.ProjectWorkDaysRequest;
 import com.cherry.project.dto.TimelineEntryResponse;
@@ -60,6 +61,11 @@ public class ProjectController {
     @GetMapping("/{id}/timeline")
     public List<TimelineEntryResponse> timeline(@CurrentUserId Long userId, @PathVariable Long id) {
         return projectService.timeline(userId, id);
+    }
+
+    @PatchMapping("/{id}")
+    public ProjectResponse update(@CurrentUserId Long userId, @PathVariable Long id, @Valid @RequestBody ProjectUpdateRequest request) {
+        return projectService.update(userId, id, request);
     }
 
     @PatchMapping("/{id}/shared")

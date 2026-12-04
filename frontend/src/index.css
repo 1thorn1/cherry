@@ -423,3 +423,10 @@ button:not(:disabled):active {
 }
 .page-prose [data-resize-handle="bottom-left"] { cursor: nesw-resize; }
 .page-prose [data-resize-handle="bottom-right"] { cursor: nwse-resize; }
+
+/* 체리 주스 잔(JuiceGlass) 수면 물결 — 가만히 있을 때도 아주 작고 느리게 */
+@keyframes juice-wave { from { transform: translateX(0) } to { transform: translateX(-40px) } }
+.juice-wave { animation: juice-wave 5s linear infinite }
+.juice-wave-back { animation-duration: 7s }
+@media (prefers-reduced-motion: reduce) { .juice-wave { animation: none } }
+:root { --glass-shadow: rgba(74, 47, 30, 0.1); }

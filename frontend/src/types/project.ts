@@ -12,6 +12,7 @@ export interface Project {
   starred: boolean
   work_days: number[]
   created_at: string
+  completion_message: string | null // 모든 구간을 끝냈을 때 진행 카드에 띄울 한마디 (null이면 "다 마셨어요")
 }
 
 export interface Milestone {

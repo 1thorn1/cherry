@@ -17,6 +17,7 @@ import com.cherry.project.dto.ProjectDetailResponse;
 import com.cherry.project.dto.ProjectOverviewResponse;
 import com.cherry.project.dto.ProjectResponse;
 import com.cherry.project.dto.ProjectSharedRequest;
+import com.cherry.project.dto.ProjectUpdateRequest;
 import com.cherry.project.dto.ProjectStarredRequest;
 import com.cherry.project.dto.ProjectWorkDaysRequest;
 import com.cherry.project.dto.NoteUpdateRequest;
@@ -57,6 +58,7 @@ public class ProjectService {
     public ProjectResponse create(Long userId, ProjectCreateRequest request) {
         Project project = createProject(userId, request.name().trim(), request.type(),
                 request.totalUnits(), request.examDate(), request.milestoneTitles());
+        project.changeCompletionMessage(request.completionMessage());
         return ProjectResponse.from(project);
     }
 
@@ -248,6 +250,14 @@ public class ProjectService {
     private ProjectNote findOwnedNote(Long userId, Long projectId, Long noteId) {
         return projectNoteRepository.findByIdAndUserIdAndProjectIdAndDeletedAtIsNull(noteId, userId, projectId)
                 .orElseThrow(NoteNotFoundException::new);
+    }
+
+    @Transactional
+    public ProjectResponse update(Long userId, Long projectId, ProjectUpdateRequest request) {
+        Project project = findOwned(userId, projectId);
+        project.rename(request.name().strip());
+        project.changeCompletionMessage(request.completionMessage());
+        return ProjectResponse.from(project);
     }
 
     @Transactional

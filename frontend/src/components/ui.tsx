@@ -67,7 +67,9 @@ export function SecondaryButton({
   className?: string
 }) {
   return (
+    // 보조 버튼은 제출용이 아니다 — type이 없으면 폼 안에서 기본값 "submit"이 돼 "취소"를 눌러도 저장된다
     <button
+      type="button"
       onClick={onClick}
       disabled={disabled}
       className={`inline-flex h-9 flex-none items-center justify-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-[13px] font-semibold text-[var(--ink)] disabled:opacity-50 ${className}`}
